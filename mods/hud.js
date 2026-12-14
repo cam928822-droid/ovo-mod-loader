@@ -18,7 +18,7 @@
   M.register({
     id: 'timer', name: 'Speedrun Timer', category: CAT, enabledByDefault: false,
     description: 'Per-level timer with your personal bests saved, plus recent splits.',
-    hudPos: { x: 1, y: 10 },
+    hudPos: { x: 1, y: 13 },
     settings: {
       decimals: { type: 'slider', label: 'Decimals', default: 2, min: 0, max: 3, step: 1 },
       showBest: { type: 'toggle', label: 'Show personal best', default: true },
@@ -135,7 +135,7 @@
   M.register({
     id: 'fps', name: 'FPS', category: CAT,
     description: 'Frames per second, with an optional mini graph.',
-    hudPos: { x: 92, y: 1 },
+    hudPos: { x: 22, y: 94 },
     settings: { graph: { type: 'toggle', label: 'Show graph', default: true } },
     onEnable: function (ctx) {
       var hud = ctx.createHud();
@@ -167,7 +167,7 @@
   M.register({
     id: 'velocity', name: 'Speed & Position', category: CAT,
     description: 'Live speed, velocity and coordinates.',
-    hudPos: { x: 1, y: 45 },
+    hudPos: { x: 1, y: 40 },
     settings: {
       speed: { type: 'toggle', label: 'Speed', default: true },
       vel: { type: 'toggle', label: 'Velocity X / Y', default: true },
@@ -196,7 +196,7 @@
   M.register({
     id: 'module-list', name: 'Module List', category: CAT, enabledByDefault: true,
     description: 'The classic client list of every enabled module, in the corner.',
-    hudPos: { x: 82, y: 8 },
+    hudPos: { x: 84, y: 14 },
     settings: {
       hideHud: { type: 'toggle', label: 'Hide HUD modules', default: true },
       sort: { type: 'select', label: 'Sort', default: 'length', options: [{ value: 'length', label: 'Longest first' }, { value: 'alpha', label: 'A → Z' }] },
@@ -230,7 +230,7 @@
   M.register({
     id: 'watermark', name: 'Watermark', category: CAT, enabledByDefault: true,
     description: 'Client logo with optional FPS and time.',
-    hudPos: { x: 1, y: 1 },
+    hudPos: { x: 1, y: 94 },
     settings: {
       text: { type: 'text', label: 'Text', default: 'OvO Client' },
       fps: { type: 'toggle', label: 'Show FPS', default: true },
@@ -275,7 +275,7 @@
   M.register({
     id: 'deaths', name: 'Death Counter', category: CAT,
     description: 'Counts deaths this level, this session and all-time.',
-    hudPos: { x: 1, y: 58 },
+    hudPos: { x: 1, y: 55 },
     settings: {
       reset: { type: 'button', label: 'All-time deaths', default: 'Reset to 0', onClick: function (ctx) { ctx.data().total = 0; ctx.saveData(); ctx.notify('Death counter reset'); } }
     },
@@ -323,7 +323,7 @@
   M.register({
     id: 'clock', name: 'Clock', category: CAT,
     description: 'Real-world time on screen.',
-    hudPos: { x: 92, y: 92 },
+    hudPos: { x: 88, y: 88 },
     settings: { h24: { type: 'toggle', label: '24-hour time', default: false }, seconds: { type: 'toggle', label: 'Seconds', default: false } },
     onEnable: function (ctx) {
       var hud = ctx.createHud();

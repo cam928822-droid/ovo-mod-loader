@@ -1255,11 +1255,11 @@
     '.iconbtn:hover{color:#fff;background:var(--panel2)}',
     '.body{flex:1;display:grid;grid-template-columns:1fr 0px;min-height:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1)}',
     '.body.detail{grid-template-columns:1fr 330px}',
-    '.grid{overflow:auto;padding:4px 18px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;align-content:start}',
+    '.grid{overflow:auto;padding:4px 18px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start}',
     '.grid.list{grid-template-columns:1fr}',
     '.grid::-webkit-scrollbar,.detail-pane::-webkit-scrollbar,.page::-webkit-scrollbar{width:8px}',
     '.grid::-webkit-scrollbar-thumb,.detail-pane::-webkit-scrollbar-thumb,.page::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}',
-    '.card{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 13px 11px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:92px;outline:none}',
+    '.card{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 13px 11px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:96px;outline:none}',
     '.card:hover,.card:focus-visible{background:var(--panel2);transform:translateY(-1px);border-color:rgba(255,255,255,.14)}',
     '.card.sel{border-color:color-mix(in srgb,var(--a) 70%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 40%,transparent) inset}',
     '.card.en{background:linear-gradient(160deg,color-mix(in srgb,var(--a) 20%,transparent),color-mix(in srgb,var(--a2) 6%,transparent) 70%);border-color:color-mix(in srgb,var(--a) 45%,transparent)}',
@@ -2523,15 +2523,15 @@
     description: 'Zoom the camera out to see more of the level (or in).',
     settings: { zoom: { type: 'slider', label: 'Zoom', default: 0.6, min: 0.2, max: 2.5, step: 0.05, unit: '×' } },
     onEnable: function (ctx) {
-      ctx.onCleanup(O().onBeforeTick(function (rt) {
+      // OvO sets the camera scale every frame, so apply ours right before drawing.
+      ctx.onCleanup(O().onBeforeDraw(function (rt) {
         var L = rt.running_layout; if (!L) return;
         O().override(L, 'scale', ctx.get('zoom'));
-        if (L.boundScrolling !== undefined) O().override(L, 'boundScrolling', false);
       }));
     },
     onDisable: function () {
       var rt = O().rt(); var L = rt && rt.running_layout;
-      if (L) { O().unset(L, 'scale'); O().unset(L, 'boundScrolling'); if (L.scale !== 1) L.scale = 1; }
+      if (L) { O().unset(L, 'scale'); if (L.scale !== 1) L.scale = 1; }
       O().redraw();
     }
   });
@@ -2904,7 +2904,7 @@
   M.register({
     id: 'timer', name: 'Speedrun Timer', category: CAT, enabledByDefault: false,
     description: 'Per-level timer with your personal bests saved, plus recent splits.',
-    hudPos: { x: 1, y: 10 },
+    hudPos: { x: 1, y: 13 },
     settings: {
       decimals: { type: 'slider', label: 'Decimals', default: 2, min: 0, max: 3, step: 1 },
       showBest: { type: 'toggle', label: 'Show personal best', default: true },
@@ -3021,7 +3021,7 @@
   M.register({
     id: 'fps', name: 'FPS', category: CAT,
     description: 'Frames per second, with an optional mini graph.',
-    hudPos: { x: 92, y: 1 },
+    hudPos: { x: 22, y: 94 },
     settings: { graph: { type: 'toggle', label: 'Show graph', default: true } },
     onEnable: function (ctx) {
       var hud = ctx.createHud();
@@ -3053,7 +3053,7 @@
   M.register({
     id: 'velocity', name: 'Speed & Position', category: CAT,
     description: 'Live speed, velocity and coordinates.',
-    hudPos: { x: 1, y: 45 },
+    hudPos: { x: 1, y: 40 },
     settings: {
       speed: { type: 'toggle', label: 'Speed', default: true },
       vel: { type: 'toggle', label: 'Velocity X / Y', default: true },
@@ -3082,7 +3082,7 @@
   M.register({
     id: 'module-list', name: 'Module List', category: CAT, enabledByDefault: true,
     description: 'The classic client list of every enabled module, in the corner.',
-    hudPos: { x: 82, y: 8 },
+    hudPos: { x: 84, y: 14 },
     settings: {
       hideHud: { type: 'toggle', label: 'Hide HUD modules', default: true },
       sort: { type: 'select', label: 'Sort', default: 'length', options: [{ value: 'length', label: 'Longest first' }, { value: 'alpha', label: 'A → Z' }] },
@@ -3116,7 +3116,7 @@
   M.register({
     id: 'watermark', name: 'Watermark', category: CAT, enabledByDefault: true,
     description: 'Client logo with optional FPS and time.',
-    hudPos: { x: 1, y: 1 },
+    hudPos: { x: 1, y: 94 },
     settings: {
       text: { type: 'text', label: 'Text', default: 'OvO Client' },
       fps: { type: 'toggle', label: 'Show FPS', default: true },
@@ -3161,7 +3161,7 @@
   M.register({
     id: 'deaths', name: 'Death Counter', category: CAT,
     description: 'Counts deaths this level, this session and all-time.',
-    hudPos: { x: 1, y: 58 },
+    hudPos: { x: 1, y: 55 },
     settings: {
       reset: { type: 'button', label: 'All-time deaths', default: 'Reset to 0', onClick: function (ctx) { ctx.data().total = 0; ctx.saveData(); ctx.notify('Death counter reset'); } }
     },
@@ -3209,7 +3209,7 @@
   M.register({
     id: 'clock', name: 'Clock', category: CAT,
     description: 'Real-world time on screen.',
-    hudPos: { x: 92, y: 92 },
+    hudPos: { x: 88, y: 88 },
     settings: { h24: { type: 'toggle', label: '24-hour time', default: false }, seconds: { type: 'toggle', label: 'Seconds', default: false } },
     onEnable: function (ctx) {
       var hud = ctx.createHud();

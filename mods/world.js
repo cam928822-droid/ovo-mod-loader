@@ -152,15 +152,15 @@
     description: 'Zoom the camera out to see more of the level (or in).',
     settings: { zoom: { type: 'slider', label: 'Zoom', default: 0.6, min: 0.2, max: 2.5, step: 0.05, unit: '×' } },
     onEnable: function (ctx) {
-      ctx.onCleanup(O().onBeforeTick(function (rt) {
+      // OvO sets the camera scale every frame, so apply ours right before drawing.
+      ctx.onCleanup(O().onBeforeDraw(function (rt) {
         var L = rt.running_layout; if (!L) return;
         O().override(L, 'scale', ctx.get('zoom'));
-        if (L.boundScrolling !== undefined) O().override(L, 'boundScrolling', false);
       }));
     },
     onDisable: function () {
       var rt = O().rt(); var L = rt && rt.running_layout;
-      if (L) { O().unset(L, 'scale'); O().unset(L, 'boundScrolling'); if (L.scale !== 1) L.scale = 1; }
+      if (L) { O().unset(L, 'scale'); if (L.scale !== 1) L.scale = 1; }
       O().redraw();
     }
   });

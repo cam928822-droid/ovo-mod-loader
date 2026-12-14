@@ -1,16 +1,42 @@
-# OvO Mod Loader
+# OvO Mod Loader + OvO Client
 
-A launcher for every OvO version you have, with a mod loader built in. Pick a version, click play, and press <kbd>`</kbd> in game to open the mod menu.
+A full mod client for OvO with **65 modules**, a polished in-game GUI, keybinds for everything, and a launcher for the versions you have.
 
-- **Version picker**: one card per version (1.4.5, 1.4.4, 1.4, …). Adding a version is one line in `versions.json`.
-- **Mod menu**: turn mods on and off and change their settings in game. It's draggable, searchable, and stays out of the game's way.
-- **Saved settings**: which mods are on and how they're set up are remembered between sessions.
-- **Mod API**: write a mod in one small JavaScript file. See [docs/WRITING-MODS.md](docs/WRITING-MODS.md).
-- **Userscript**: the same loader for playing OvO on other sites, via Tampermonkey or Violentmonkey.
+Press <kbd>`</kbd> in game to open the **OvO Client** menu.
 
-> **No game files are included.** OvO belongs to Dedra Games. This project is a fan-made tool and isn't affiliated with them. You supply your own copy of each version you have the rights to use. See [docs/ADDING-VERSIONS.md](docs/ADDING-VERSIONS.md).
+- **Modern GUI**: category sidebar, searchable module cards, a settings panel for every module, themes (accent colors, blur, size), toasts, and a drag-and-drop HUD editor.
+- **Keybinds**: bind any module to a key, in **Toggle** or **Hold** mode.
+- **65 modules** in 6 categories (full list below).
+- **Hides the host site's own mod menu**, so you only see this one (you can turn that off in Client Settings).
+- **Saved settings and configs**: everything is remembered. You can also export or import your whole setup as text.
+- **Mod API**: write your own modules in one small JavaScript file. See [docs/WRITING-MODS.md](docs/WRITING-MODS.md).
 
-## Quick start (Windows)
+> **No game files are included.** OvO belongs to Dedra Games. This is a fan-made tool and isn't affiliated with them. The client runs on top of whatever page you already play OvO on.
+
+## Install (userscript)
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/) in your browser.
+2. Open [`userscript/ovo-mod-loader.user.js`](https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js) and click **Install**.
+3. Open OvO and press <kbd>`</kbd>.
+
+It runs on the sites listed in `userscript/matches.json`. To add a site, put its address there and run `npm run build`.
+
+## Modules
+
+| Category | Modules |
+|---|---|
+| **Movement** (16) | Speed (ground + air), Jump Boost, Gravity, Noclip, Fly, Air Jump, Glide, Dash, Air Brake, Auto Jump, Auto Walk, Acceleration, Ice Physics, Fall Speed Limit, Bounce, Speed Burst |
+| **Player** (10) | God Mode, Teleport to Finish, Click Teleport, Checkpoints, Quick Restart, Teleport to Start, Ghost, Anti-Void, Auto Finish, Freeze Player |
+| **World** (12) | Hitboxes (player, spikes, rockets, portals, flag, coins, jump boosts, gravity zones, solids, platforms, triggers), Coin Magnet, Collect All Coins, Next Level, Previous Level, Level Warp, Game Speed (slow-mo), Zoom, No Spikes, Freeze Rockets, No Gravity Zones, Hide Decorations |
+| **Render** (11) | Tracers, ESP Labels, Flag Compass, Trail, Velocity Arrow, Grid, Color Filter, Rainbow Mode, Mirror Mode, CRT Effect, Hide Level Titles |
+| **HUD** (10) | Speedrun Timer (PBs + splits), Keystrokes, FPS, Speed & Position, Module List, Watermark, Level Info, Death Counter, Session Stats, Clock |
+| **Misc** (6) | Panic Button, Freeze Game, Fullscreen, Tab Title, Hide Cursor, Focus Mode |
+
+Default keybinds (all changeable): Noclip `N`, Fly `F`, God Mode `G`, Hitboxes `H`, Dash `Q`, Teleport to Finish `T`, Next/Previous level `]` / `[`, Panic `End`.
+
+Most modules change OvO's Construct 2 engine directly, so they need a page where the game exposes it (the 1.4.x builds do).
+
+## Launcher (optional, for your own copies)
 
 1. Download this repo: **Code → Download ZIP**, then unzip it. Or run `git clone https://github.com/cam928822-droid/ovo-mod-loader.git`.
 2. Put each game version in `games/<version>/`, for example `games/1.4.5/index.html`.
@@ -21,23 +47,16 @@ A launcher for every OvO version you have, with a mod loader built in. Pick a ve
 
 There's also a **Mod Sandbox** card. It's a tiny stand-in game for testing mods without a real build.
 
-## Userscript (play on other sites)
-
-1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Open [`userscript/ovo-mod-loader.user.js`](https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js) and click **Install**.
-3. Play OvO on a supported site and press <kbd>`</kbd>.
-
-The sites it runs on are listed in `userscript/matches.json`. To add a site, add its address there and run `npm run build`.
-
 ## Project layout
 
 ```
 index.html            launcher (version picker)
 play.html             game page: loads a version + injects the mod loader
 versions.json         the version list
-src/ovo-mods.js       mod loader core (the OvOMods API)
-src/menu.js           in-game mod menu
-mods/                 mods + mods.json (which mods load)
+src/ovo-mods.js       mod loader core (the OvOMods API: modules, keybinds, settings, HUD)
+src/ovo-api.js        OvO engine helpers (OvOMods.ovo: player, objects, levels, overlay)
+src/client.js         the OvO Client GUI
+mods/                 the 65 built-in modules + mods.json (which files load)
 games/                your game builds go here (ignored by git)
 userscript/           userscript build + the sites it runs on
 scripts/              local server and userscript build script

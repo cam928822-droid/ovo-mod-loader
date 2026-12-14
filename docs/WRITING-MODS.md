@@ -37,10 +37,10 @@ OvOMods.register({
 Add the file name to `mods/mods.json`:
 
 ```json
-{ "mods": ["fps-counter.js", "my-mod.js"] }
+{ "mods": ["movement.js", "player.js", "world.js", "render.js", "hud.js", "misc.js", "my-mod.js"] }
 ```
 
-Reload the game, press <kbd>`</kbd>, and switch your mod on. Players can also add a mod hosted anywhere by pasting its `.js` link into the box at the bottom of the mod menu.
+Reload the game, press <kbd>`</kbd>, and switch your mod on. It shows up in the category you gave it. Players can also add a mod hosted anywhere by pasting its `.js` link into the box at the bottom of the mod menu.
 
 If you use the userscript, run `npm run build` afterwards so the userscript includes your mod.
 
@@ -49,6 +49,10 @@ If you use the userscript, run `npm run build` afterwards so the userscript incl
 | Field | What it's for |
 |---|---|
 | `id` | **Required.** Unique id. Used to save settings. |
+| `category` | `Movement`, `Player`, `World`, `Render`, `HUD` or `Misc`. Decides where it shows in the menu. |
+| `kind` | `'toggle'` (default, on/off) or `'action'` (a one-shot **Run** button, like "Next Level"). Actions use `onRun(ctx)`. |
+| `keybind` | Default key, as a `KeyboardEvent.code` like `'KeyN'`. Players can change it, and pick Toggle or Hold mode. |
+| `hudPos` | For HUD modules: default position `{ x, y }` in % of the window. |
 | `name`, `description`, `author`, `version` | Shown in the mod menu. |
 | `versions` | Optional list of OvO versions the mod works on, like `["1.4.5", "1.4.4"]`. Leave it out to allow all. |
 | `enabledByDefault` | `true` to switch the mod on the first time it loads. |
@@ -58,7 +62,9 @@ If you use the userscript, run `npm run build` afterwards so the userscript incl
 | `onTick(ctx, dt)` | Runs every frame while the mod is on. `dt` is seconds since the last frame. |
 | `onSettingChange(ctx, key, value)` | Runs when the player changes one of your settings. |
 
-Inside these functions, `this` is your mod object, so you can add your own helper methods (the FPS counter's `applyStyle` is an example).
+| `onRun(ctx)` | Action modules only: runs when the button or keybind is pressed. |
+
+Inside these functions, `this` is your mod object, so you can add your own helper methods (see `docs/examples/fps-counter.js`).
 
 ## Settings
 
@@ -93,6 +99,10 @@ onEnable(ctx) {
 | `ctx.get(key)` / `ctx.set(key, value)` | Read or change this mod's settings. |
 | `ctx.addElement(el, parent?)` | Add an element to the page. It's removed when the mod turns off. |
 | `ctx.onCleanup(fn)` | Run `fn` when the mod turns off. Good for removing event listeners or undoing changes. |
+| `ctx.listen(target, type, fn)` | `addEventListener` that's removed when the mod turns off. |
+| `ctx.createHud()` | A draggable HUD box (put content in `.body`). Its position is saved. |
+| `ctx.data()` / `ctx.saveData()` | A saved object for your mod (best times, counters…). |
+| `ctx.notify(text)` | Shows a toast notification. |
 | `ctx.on(event, fn)` | Listen to a loader event. Removed when the mod turns off. |
 | `ctx.log(...)` | `console.log` with your mod's name in front. |
 | `ctx.game` | Same as `OvOMods.game` (below). |
@@ -129,3 +139,37 @@ Mods can also send their own events to each other with `OvOMods.emit('my-event',
 - If `onEnable` throws an error, the mod stays off and the error shows in the menu in red. If `onTick` throws, the mod is switched off so it can't spam errors.
 - Test quickly with the **Mod Sandbox** card in the launcher. It's a tiny stand-in game that exposes `__OVO_RUNTIME__.player` so you can try mods without a real build.
 - Open the browser console (F12) to see `ctx.log` output and errors.
+
+## OvO engine helpers: `OvOMods.ovo`
+
+OvO 1.4.x runs on Construct 2. `OvOMods.ovo` finds things inside it for you. Objects are matched by their image names, which stay the same across versions.
+
+| | |
+|---|---|
+| `ovo.player()` / `ovo.platform()` | The player's collider and its Platform behavior (`maxspeed`, `jumpStrength`, `g`, `dx`, `dy`, `enabled`…). |
+| `ovo.instances('spikes')` | Live objects in a group: `player`, `spikes`, `rockets`, `portals`, `flag`, `coins`, `jumpboost`, `gravity`, `solids`, `jumpthrough`, `triggers`, `decor`. |
+| `ovo.onBeforeTick(fn)` / `ovo.onAfterTick(fn)` / `ovo.onBeforeDraw(fn)` | Run code exactly before/after each game step, or right before it draws. Each returns a function that removes it. Pass that to `ctx.onCleanup`. |
+| `ovo.scale(obj, key, mult)` / `ovo.override(obj, key, value)` / `ovo.unset(obj, key)` | Change an engine value without fighting the game (if the game changes it, yours is re-applied on top). |
+| `ovo.onDraw(fn(g, info))` | Draw on a transparent overlay above the game every frame. |
+| `ovo.toScreen(layer, x, y)` / `ovo.toLayer(layer, clientX, clientY)` / `ovo.outline(inst)` | Convert between game and screen positions. |
+| `ovo.setPos(inst, x, y)` | Move an object. |
+| `ovo.goToLevel(n)`, `ovo.nextLevel()`, `ovo.restart()`, `ovo.layoutName()`, `ovo.levelNumber()` | Levels. |
+| `ovo.lockHazards(owner, on)` | Make spikes and rockets harmless while any mod holds a lock. |
+| `ovo.keys` / `ovo.down('KeyA')` / `ovo.inputX()` | Which keys are held. |
+
+Extra events from `ovo`: `layoutChanged`, `levelStart`, `respawn` (died or restarted), `levelComplete (name, seconds)`.
+
+Example: double the player's speed while it's on.
+
+```js
+OvOMods.register({
+  id: 'double-speed', name: 'Double Speed', category: 'Movement',
+  onEnable(ctx) {
+    ctx.onCleanup(ctx.ovo.onBeforeTick(() => {
+      const p = ctx.ovo.platform();
+      if (p) ctx.ovo.scale(p, 'maxspeed', 2);
+    }));
+  },
+  onDisable(ctx) { const p = ctx.ovo.platform(); if (p) ctx.ovo.unset(p, 'maxspeed'); }
+});
+```
