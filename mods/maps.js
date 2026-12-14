@@ -105,7 +105,13 @@
     if (!active) return;
     var o = O(), p = o.player();
     if (!p || o.layoutName() !== HOST) return;
-    if (!active.origin) active.origin = { x: p.x, y: p.y + p.height / 2 };
+    // OvO kills you above the top edge of a level, so make the level tall enough
+    // and build the tower inside it, starting near the bottom.
+    var L = o.rt().running_layout, d = active.map.data;
+    if (!active.saved) active.saved = { w: L.width, h: L.height };
+    L.width = Math.max(active.saved.w, 2 * (active.map.cfg.wander + 1800));
+    L.height = Math.round(d.height + 2400);
+    active.origin = { x: Math.round(L.width / 2), y: Math.round(d.height + 800) };
     var ox = active.origin.x, oy = active.origin.y;
     clearLevel(p);
     var spawned = 0;
@@ -113,8 +119,7 @@
       var inst = o.spawn(pc.t, ox + pc.x, oy + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.h, 0);
       if (inst) spawned++;
     });
-    var L = o.rt().running_layout;
-    if (L) L.unbounded_scrolling = true;
+    L.unbounded_scrolling = true;
     var spot = active.checkpoint || { x: 0, y: 0 };
     o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
     var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
@@ -122,17 +127,25 @@
   }
 
   function start(id) {
-    var o = O();
-    active = { id: id, map: MAPS[id], t0: performance.now(), checkpoint: null, gems: MAPS[id].data.gems.map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null };
+    var o = O(), keepSaved = active && active.saved;
+    active = { id: id, map: MAPS[id], t0: performance.now(), checkpoint: null, saved: keepSaved || null, gems: MAPS[id].data.gems.map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null };
     ensureHud();
     if (o.layoutName() === HOST) { o.restart(); } else o.goTo(HOST);
     M.notify(active.map.name, 'Climb to the top!', 'info');
   }
-  function stop() { active = null; if (hudEl) hudEl.style.display = 'none'; }
+  function stop() {
+    var rt = O().rt();
+    if (active && active.saved && rt && rt.running_layout && rt.running_layout.name === HOST) { rt.running_layout.width = active.saved.w; rt.running_layout.height = active.saved.h; }
+    active = null; if (hudEl) hudEl.style.display = 'none';
+  }
 
+  var pendingRestore = null;
   M.on('levelStart', function (name) {
-    if (!active) return;
-    if (name !== HOST) { stop(); return; }
+    if (!active) {
+      if (pendingRestore && name === HOST) { var L0 = O().rt().running_layout; L0.width = pendingRestore.w; L0.height = pendingRestore.h; pendingRestore = null; }
+      return;
+    }
+    if (name !== HOST) { pendingRestore = active.saved || null; stop(); return; }
     setTimeout(build, 60);
   });
 
