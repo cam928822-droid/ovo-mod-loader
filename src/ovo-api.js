@@ -1,0 +1,505 @@
+/*!
+ * OvO Mod Loader - OvO engine helpers (OvOMods.ovo)
+ * Finds the player, hazards, portals etc. inside OvO's Construct 2 runtime,
+ * converts game positions to the screen, and gives mods a shared overlay
+ * canvas plus level events. Objects are matched by their image names
+ * (collider, spike, portal...), which stay the same across 1.4.x builds.
+ * MIT License
+ */
+(function (global) {
+  'use strict';
+
+  var M = global.OvOMods;
+  if (!M) { console.error('[OvOMods] ovo-api.js needs ovo-mods.js first'); return; }
+  if (M.ovo) return;
+
+  var api = {};
+  M.ovo = api;
+
+  // Object groups by image name. Used by hitboxes, ESP, god mode, etc.
+  api.GROUPS = {
+    player: ['collider'],
+    body: ['body', 'head', 'leftarm'],
+    spikes: ['spike', 'spike2'],
+    rockets: ['rocket', 'rocketlauncher'],
+    portals: ['portal'],
+    flag: ['endflag'],
+    coins: ['coin'],
+    jumpboost: ['jumpboost'],
+    gravity: ['gravityzone'],
+    solids: ['solid', 'solid2', 'solid3', 'solidmove', 'groundpoundsolid'],
+    jumpthrough: ['jumpthrough'],
+    triggers: ['buttontrigger', 'triggerarea', 'noentry', 'cameratrigger', 'movearea'],
+    decor: ['decor', 'decor2', 'bgparticles', 'particles', 'particles2', 'particlesbg', 'particlesbg2', 'pulse']
+  };
+
+  // ---------------------------------------------------------------------------
+  // Runtime access
+  // ---------------------------------------------------------------------------
+  api.rt = function () {
+    var rt = M.game.getRuntime();
+    return rt && rt.types && rt.layouts ? rt : null;
+  };
+  api.ready = function () { var rt = api.rt(); return !!(rt && rt.running_layout); };
+
+  var texCache = new WeakMap();
+  api.texName = function (type) {
+    if (!type || type.is_family) return '';
+    if (texCache.has(type)) return texCache.get(type);
+    var tex = '';
+    try {
+      if (type.animations && type.animations[0] && type.animations[0].frames[0]) tex = type.animations[0].frames[0].texture_file || '';
+      if (!tex && type.texture_file) tex = type.texture_file;
+    } catch (e) { /* ignore */ }
+    tex = String(tex).split('/').pop().replace(/-sheet\d+\.png$/i, '').replace(/\.(png|jpe?g|webp)$/i, '').toLowerCase();
+    texCache.set(type, tex);
+    return tex;
+  };
+
+  var typeCache = { rt: null, map: null };
+  api.typesByTex = function (names) {
+    var rt = api.rt();
+    if (!rt) return [];
+    if (typeCache.rt !== rt) {
+      typeCache.rt = rt;
+      typeCache.map = {};
+      Object.keys(rt.types).forEach(function (k) {
+        var t = rt.types[k];
+        var n = api.texName(t);
+        if (n) (typeCache.map[n] = typeCache.map[n] || []).push(t);
+      });
+    }
+    var out = [];
+    (Array.isArray(names) ? names : [names]).forEach(function (n) {
+      (typeCache.map[n] || []).forEach(function (t) { out.push(t); });
+    });
+    return out;
+  };
+
+  /** All live instances for a group name (see GROUPS) or a list of image names. */
+  api.instances = function (groupOrNames) {
+    var names = typeof groupOrNames === 'string' ? (api.GROUPS[groupOrNames] || [groupOrNames]) : groupOrNames;
+    var out = [];
+    api.typesByTex(names).forEach(function (t) {
+      for (var i = 0; i < t.instances.length; i++) out.push(t.instances[i]);
+    });
+    return out;
+  };
+
+  /** Members of every family that contains a type with one of these image names. */
+  api.familyMembersOf = function (names) {
+    var rt = api.rt();
+    if (!rt) return [];
+    var seeds = api.typesByTex(names);
+    var out = [];
+    Object.keys(rt.types).forEach(function (k) {
+      var f = rt.types[k];
+      if (!f.is_family || !f.members) return;
+      if (f.members.some(function (m) { return seeds.indexOf(m) !== -1; })) {
+        f.members.forEach(function (m) { if (out.indexOf(m) === -1) out.push(m); });
+      }
+    });
+    return out;
+  };
+  /** Live instances of the player's visible parts (body, head, arms, skins). */
+  api.playerParts = function () {
+    var types = api.familyMembersOf(['head']).concat(api.familyMembersOf(['skin1']));
+    var out = [];
+    types.forEach(function (t) { for (var i = 0; i < t.instances.length; i++) out.push(t.instances[i]); });
+    return out;
+  };
+
+  api.behavior = function (inst, name) {
+    if (!inst || !inst.behavior_insts) return null;
+    for (var i = 0; i < inst.behavior_insts.length; i++) {
+      var b = inst.behavior_insts[i];
+      if (b.type && b.type.name === name) return b;
+    }
+    return null;
+  };
+
+  /** The player's collider (the object with the Platform behavior). */
+  api.player = function () {
+    var rt = api.rt();
+    if (!rt) return null;
+    var list = api.instances('player');
+    for (var i = 0; i < list.length; i++) if (api.behavior(list[i], 'Platform')) return list[i];
+    // Fallback: any instance with a Platform behavior.
+    var keys = Object.keys(rt.types);
+    for (var k = 0; k < keys.length; k++) {
+      var t = rt.types[keys[k]];
+      if (t.is_family || !t.behaviors || !t.instances.length) continue;
+      for (var j = 0; j < t.behaviors.length; j++) {
+        if (t.behaviors[j].name === 'Platform') return t.instances[0];
+      }
+    }
+    return null;
+  };
+  api.platform = function () { return api.behavior(api.player(), 'Platform'); };
+  api.onFloor = function () {
+    var p = api.platform();
+    try { return !!(p && p.isOnFloor()); } catch (e) { return false; }
+  };
+
+  api.setPos = function (inst, x, y) {
+    if (!inst) return;
+    inst.x = x;
+    inst.y = y;
+    if (inst.set_bbox_changed) inst.set_bbox_changed();
+    api.redraw();
+  };
+  api.redraw = function () { var rt = api.rt(); if (rt) rt.redraw = true; };
+
+  // ---------------------------------------------------------------------------
+  // Layouts / levels
+  // ---------------------------------------------------------------------------
+  api.layoutName = function () { var rt = api.rt(); return rt && rt.running_layout ? rt.running_layout.name : ''; };
+  api.levelNumber = function (name) {
+    var m = String(name == null ? api.layoutName() : name).match(/^Level (\d+)$/);
+    return m ? Number(m[1]) : null;
+  };
+  api.inLevel = function () { return api.levelNumber() !== null && !!api.player(); };
+  api.levels = function () {
+    var rt = api.rt();
+    if (!rt) return [];
+    return Object.keys(rt.layouts).filter(function (n) { return /^Level \d+$/.test(n); })
+      .sort(function (a, b) { return api.levelNumber(a) - api.levelNumber(b); });
+  };
+  var manualNavAt = 0;
+  api.goTo = function (layoutName) {
+    var rt = api.rt();
+    if (!rt || !rt.layouts[layoutName]) return false;
+    manualNavAt = performance.now();
+    rt.changelayout = rt.layouts[layoutName];
+    return true;
+  };
+  api.goToLevel = function (n) { return api.goTo('Level ' + n); };
+  api.restart = function () { return api.goTo(api.layoutName()); };
+  api.nextLevel = function () {
+    var n = api.levelNumber();
+    if (n === null) return false;
+    var list = api.levels();
+    var i = list.indexOf('Level ' + n);
+    return i >= 0 && i < list.length - 1 ? api.goTo(list[i + 1]) : false;
+  };
+  api.prevLevel = function () {
+    var n = api.levelNumber();
+    if (n === null) return false;
+    var list = api.levels();
+    var i = list.indexOf('Level ' + n);
+    return i > 0 ? api.goTo(list[i - 1]) : false;
+  };
+
+  api.globalVar = function (name) {
+    var rt = api.rt();
+    if (!rt || !rt.all_global_vars) return undefined;
+    for (var i = 0; i < rt.all_global_vars.length; i++) if (rt.all_global_vars[i].name === name) return rt.all_global_vars[i].data;
+    return undefined;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Screen <-> game coordinates
+  // ---------------------------------------------------------------------------
+  api.canvas = function () { return M.game.getCanvas(); };
+
+  function viewScale(rt, rect) {
+    var w = rt.width;
+    if (rt.isRetina && rt.devicePixelRatio) w /= rt.devicePixelRatio;
+    return w ? rect.width / w : 1;
+  }
+
+  /** Game (layer) position -> position in page CSS pixels. */
+  api.toScreen = function (layer, x, y) {
+    var rt = api.rt(), cv = api.canvas();
+    if (!rt || !cv || !layer || !layer.layerToCanvas) return null;
+    var rect = cv.getBoundingClientRect();
+    var s = viewScale(rt, rect);
+    return {
+      x: rect.left + layer.layerToCanvas(x, y, true, false) * s,
+      y: rect.top + layer.layerToCanvas(x, y, false, false) * s
+    };
+  };
+
+  /** Page CSS pixel position -> game (layer) position. */
+  api.toLayer = function (layer, clientX, clientY) {
+    var rt = api.rt(), cv = api.canvas();
+    if (!rt || !cv || !layer || !layer.canvasToLayer) return null;
+    var rect = cv.getBoundingClientRect();
+    var s = viewScale(rt, rect);
+    var cx = (clientX - rect.left) / s, cy = (clientY - rect.top) / s;
+    return { x: layer.canvasToLayer(cx, cy, true, false), y: layer.canvasToLayer(cx, cy, false, false) };
+  };
+
+  /** Screen-space outline of an instance: its collision polygon, or its box. */
+  api.outline = function (inst) {
+    if (!inst || !inst.layer) return null;
+    var pts = [];
+    try {
+      if (inst.update_bbox) inst.update_bbox();
+      var poly = inst.collision_poly;
+      if (poly && poly.pts_count > 2 && !(poly.is_empty && poly.is_empty())) {
+        poly.cache_poly(inst.width, inst.height, inst.angle || 0);
+        for (var i = 0; i < poly.pts_count; i++) {
+          pts.push(api.toScreen(inst.layer, inst.x + poly.pts_cache[i * 2], inst.y + poly.pts_cache[i * 2 + 1]));
+        }
+      } else if (inst.bquad) {
+        var q = inst.bquad;
+        pts.push(api.toScreen(inst.layer, q.tlx, q.tly), api.toScreen(inst.layer, q.trx, q.try_),
+          api.toScreen(inst.layer, q.brx, q.bry), api.toScreen(inst.layer, q.blx, q.bly));
+      }
+    } catch (e) { return null; }
+    return pts.length && pts[0] ? pts : null;
+  };
+
+  api.center = function (inst) {
+    if (!inst || !inst.layer) return null;
+    if (inst.update_bbox) inst.update_bbox();
+    var b = inst.bbox;
+    var cx = b ? (b.left + b.right) / 2 : inst.x, cy = b ? (b.top + b.bottom) / 2 : inst.y;
+    return api.toScreen(inst.layer, cx, cy);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Shared overlay canvas (drawn after each game frame)
+  // ---------------------------------------------------------------------------
+  var overlay = null, octx = null, drawers = [];
+  function ensureOverlay() {
+    if (overlay) return;
+    overlay = document.createElement('canvas');
+    overlay.setAttribute('data-ovo-overlay', '');
+    overlay.setAttribute('data-ovo-ui', '');
+    overlay.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500';
+    (document.body || document.documentElement).appendChild(overlay);
+    octx = overlay.getContext('2d');
+  }
+  /** Adds fn(g, info) to run every frame on a full-window overlay canvas. Returns a remover. */
+  api.onDraw = function (fn, order) {
+    ensureOverlay();
+    var d = { fn: fn, order: order || 0 };
+    drawers.push(d);
+    drawers.sort(function (a, b) { return a.order - b.order; });
+    return function () {
+      var i = drawers.indexOf(d);
+      if (i >= 0) drawers.splice(i, 1);
+      if (!drawers.length && octx) octx.clearRect(0, 0, overlay.width, overlay.height);
+    };
+  };
+  function drawOverlay() {
+    if (!overlay) return;
+    var dpr = global.devicePixelRatio || 1;
+    var w = Math.round(global.innerWidth * dpr), h = Math.round(global.innerHeight * dpr);
+    if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, w, h);
+    if (!drawers.length || !api.ready()) return;
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var info = { player: api.player(), rt: api.rt(), width: global.innerWidth, height: global.innerHeight };
+    for (var i = 0; i < drawers.length; i++) {
+      octx.save();
+      try { drawers[i].fn(octx, info); } catch (e) { console.error('[OvOMods] overlay drawer failed', e); }
+      octx.restore();
+    }
+  }
+
+  /** Draws a polygon from screen points. */
+  api.drawPoly = function (g, pts, stroke, fill, width) {
+    if (!pts || pts.length < 2) return;
+    g.beginPath();
+    g.moveTo(pts[0].x, pts[0].y);
+    for (var i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = width || 1.5; g.stroke(); }
+  };
+  api.hexA = function (hex, a) {
+    var h = String(hex || '#ffffff').replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    var n = parseInt(h, 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  };
+
+  // ---------------------------------------------------------------------------
+  // Tick hooks: run code right before / after each game tick
+  // ---------------------------------------------------------------------------
+  var before = [], after = [], beforeDraw = [];
+  /** fn(rt) runs after the game's logic, right before it draws (good for visual changes). */
+  api.onBeforeDraw = function (fn) { beforeDraw.push(fn); return function () { var i = beforeDraw.indexOf(fn); if (i >= 0) beforeDraw.splice(i, 1); }; };
+  api.onBeforeTick = function (fn) { before.push(fn); return function () { var i = before.indexOf(fn); if (i >= 0) before.splice(i, 1); }; };
+  api.onAfterTick = function (fn) { after.push(fn); return function () { var i = after.indexOf(fn); if (i >= 0) after.splice(i, 1); }; };
+
+  var hookedRt = null;
+  function hook() {
+    var rt = api.rt();
+    if (!rt || hookedRt === rt || typeof rt.tick !== 'function') return !!hookedRt;
+    var orig = rt.tick;
+    rt.tick = function () {
+      for (var i = 0; i < before.length; i++) { try { before[i](rt); } catch (e) { console.error(e); } }
+      var r = orig.apply(this, arguments);
+      for (var j = 0; j < after.length; j++) { try { after[j](rt); } catch (e) { console.error(e); } }
+      return r;
+    };
+    // Run "before draw" handlers between the game's logic and its rendering.
+    ['drawGL', 'draw'].forEach(function (fnName) {
+      if (typeof rt[fnName] !== 'function') return;
+      var origDraw = rt[fnName];
+      rt[fnName] = function () {
+        for (var i = 0; i < beforeDraw.length; i++) { try { beforeDraw[i](rt); } catch (e) { console.error(e); } }
+        return origDraw.apply(this, arguments);
+      };
+    });
+    hookedRt = rt;
+    M.emit('ovoReady', rt);
+    return true;
+  }
+  api.hooked = function () { return !!hookedRt; };
+
+  // ---------------------------------------------------------------------------
+  // Level events: layoutChanged, levelStart, respawn, levelComplete
+  // ---------------------------------------------------------------------------
+  var lastLayout = null, lastPlayerUid = null, lastBeat = 0, levelStartTime = 0, completedThisLevel = false;
+  api.levelTime = function () { return levelStartTime ? (performance.now() - levelStartTime) / 1000 : 0; };
+
+  function watch() {
+    var name = api.layoutName();
+    var p = api.player();
+    var uid = p ? p.uid : null;
+    if (name !== lastLayout) {
+      var prev = lastLayout;
+      // Finished a level by reaching the next one (and not by a skip/warp hotkey)?
+      var pn = api.levelNumber(prev), nn = api.levelNumber(name);
+      if (pn !== null && !completedThisLevel && performance.now() - manualNavAt > 1500 && nn === pn + 1) {
+        M.emit('levelComplete', prev, api.levelTime());
+      }
+      completedThisLevel = false;
+      lastLayout = name;
+      lastPlayerUid = uid;
+      levelStartTime = performance.now();
+      M.emit('layoutChanged', name, prev);
+      if (api.levelNumber(name) !== null) M.emit('levelStart', name, { restart: false });
+    } else if (uid !== null && uid !== lastPlayerUid) {
+      lastPlayerUid = uid;
+      levelStartTime = performance.now();
+      M.emit('respawn', name);
+      if (api.levelNumber(name) !== null) M.emit('levelStart', name, { restart: true });
+    }
+    var beat = Number(api.globalVar('justBeatTheDamnLevel')) || 0;
+    if (beat && !lastBeat && api.levelNumber(name) !== null && !completedThisLevel) {
+      completedThisLevel = true;
+      M.emit('levelComplete', name, api.levelTime());
+    }
+    lastBeat = beat;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Keyboard state (for keystrokes, fly, noclip...)
+  // ---------------------------------------------------------------------------
+  api.keys = {};
+  global.addEventListener('keydown', function (e) { api.keys[e.code] = true; }, true);
+  global.addEventListener('keyup', function (e) { api.keys[e.code] = false; }, true);
+  global.addEventListener('blur', function () { api.keys = {}; });
+  api.down = function () {
+    for (var i = 0; i < arguments.length; i++) if (api.keys[arguments[i]]) return true;
+    return false;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Shared state helpers for mods
+  // ---------------------------------------------------------------------------
+
+  /** Original value of a property the first time a mod touched it (per object). */
+  var bases = new WeakMap();
+  api.base = function (obj, key) {
+    if (!obj) return undefined;
+    var b = bases.get(obj);
+    if (!b) { b = {}; bases.set(obj, b); }
+    if (!b.hasOwnProperty(key)) b[key] = obj[key];
+    return b[key];
+  };
+  /** Put a property back to its original value (if a mod changed it). */
+  api.restore = function (obj, key) {
+    var b = obj && bases.get(obj);
+    if (b && b.hasOwnProperty(key)) obj[key] = b[key];
+  };
+
+  /**
+   * Multiply / override a property without fighting the game: if the game
+   * changes the value itself (e.g. while sliding or in a gravity zone), that
+   * new value becomes the base and the mod's change is applied on top.
+   */
+  var mods = new WeakMap();
+  function rec(obj, key) {
+    var m = mods.get(obj);
+    if (!m) { m = {}; mods.set(obj, m); }
+    var r = m[key];
+    if (!r || obj[key] !== r.set) { r = m[key] = { base: obj[key], set: obj[key] }; }
+    return r;
+  }
+  api.scale = function (obj, key, mult) {
+    if (!obj || typeof obj[key] !== 'number') return;
+    var r = rec(obj, key);
+    r.set = r.base * mult;
+    obj[key] = r.set;
+  };
+  api.override = function (obj, key, value) {
+    if (!obj) return;
+    var r = rec(obj, key);
+    r.set = value;
+    obj[key] = value;
+  };
+  /** Undo api.scale / api.override (only if the game hasn't changed it since). */
+  api.unset = function (obj, key) {
+    var m = obj && mods.get(obj);
+    var r = m && m[key];
+    if (r && obj[key] === r.set) obj[key] = r.base;
+    if (m) delete m[key];
+  };
+
+  /** Hazards (spikes, rockets) can't hurt the player while any mod holds a lock. */
+  var hazardLocks = {}, hazardTouched = [];
+  api.lockHazards = function (owner, on) {
+    if (on) hazardLocks[owner] = true; else delete hazardLocks[owner];
+    if (!Object.keys(hazardLocks).length) {
+      hazardTouched.forEach(function (inst) { inst.collisionsEnabled = true; });
+      hazardTouched = [];
+    }
+  };
+  function applyHazardLocks() {
+    if (!Object.keys(hazardLocks).length) return;
+    var list = api.instances(api.GROUPS.spikes.concat(api.GROUPS.rockets));
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].collisionsEnabled !== false) { list[i].collisionsEnabled = false; hazardTouched.push(list[i]); }
+    }
+    if (hazardTouched.length > 2000) hazardTouched = hazardTouched.filter(function (x) { return !x.destroyed && x.type; }).slice(-500);
+  }
+  api.onBeforeTick(applyHazardLocks);
+
+  /** CSS filters on the game canvas, combined from several mods. */
+  var filters = {};
+  api.setFilter = function (owner, css) {
+    if (css) filters[owner] = css; else delete filters[owner];
+    var cv = api.canvas();
+    if (cv) cv.style.filter = Object.keys(filters).map(function (k) { return filters[k]; }).join(' ');
+  };
+  /** CSS transforms on the game canvas, combined from several mods. */
+  var transforms = {};
+  api.setTransform = function (owner, css) {
+    if (css) transforms[owner] = css; else delete transforms[owner];
+    var cv = api.canvas();
+    if (cv) cv.style.transform = Object.keys(transforms).map(function (k) { return transforms[k]; }).join(' ');
+  };
+
+  /** Is one of the "jump" keys held? (Up arrow, W or Space by default.) */
+  api.jumpHeld = function () { return api.down('ArrowUp', 'KeyW', 'Space'); };
+  /** -1 left, 1 right, 0 none, from arrows / A-D. */
+  api.inputX = function () { return (api.down('ArrowRight', 'KeyD') ? 1 : 0) - (api.down('ArrowLeft', 'KeyA') ? 1 : 0); };
+  api.inputY = function () { return (api.down('ArrowDown', 'KeyS') ? 1 : 0) - (api.down('ArrowUp', 'KeyW', 'Space') ? 1 : 0); };
+
+  // ---------------------------------------------------------------------------
+  // Main loop: hook when the runtime appears, watch levels, draw overlay
+  // ---------------------------------------------------------------------------
+  M.on('tick', function () {
+    if (!hookedRt || hookedRt !== api.rt()) hook();
+    if (api.ready()) watch();
+    drawOverlay();
+  });
+})(window);

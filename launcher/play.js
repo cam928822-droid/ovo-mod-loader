@@ -58,7 +58,7 @@
     if (win.OvOMods) return; // already injected (e.g. the game navigated within the frame)
     win.__OVO_VERSION__ = version.id;
 
-    var scripts = [abs('src/ovo-mods.js'), abs('src/menu.js')];
+    var scripts = [abs('src/ovo-mods.js'), abs('src/ovo-api.js'), abs('src/client.js')];
     loadModList().then(function (modUrls) {
       var chain = Promise.resolve();
       scripts.concat(modUrls).forEach(function (src) {
@@ -95,7 +95,7 @@
   document.getElementById('mods-btn').onclick = function () {
     try {
       var m = frame.contentWindow.OvOMods;
-      if (m && m.menu) { m.menu.open(); return; }
+      if (m && m.client) { m.client.open(); return; }
     } catch (e) { /* cross-origin */ }
     say('The mod menu isn\'t available for this version yet.');
   };

@@ -1,11 +1,12 @@
 // ==UserScript==
-// @name         OvO Mod Loader
+// @name         OvO Client (OvO Mod Loader)
 // @namespace    https://github.com/cam928822-droid/ovo-mod-loader
 // @updateURL    https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js
-// @version      0.1.0
-// @description  Mod menu and mod loader for OvO. Press ` in game to open it.
+// @version      0.2.0
+// @description  OvO Client: a full mod menu with 60+ modules for OvO. Press ` in game to open it.
 // @author       cam928822-droid
+// @match        *://arjun99ab.github.io/ovo/*/*
 // @match        *://*.dedragames.com/*
 // @match        *://dedragames.com/*
 // @match        *://*.coolmathgames.com/0-ovo*
@@ -21,8 +22,8 @@
 ;(function(){
 /*!
  * OvO Mod Loader - core
- * Exposes window.OvOMods: register mods, toggle them, store their settings,
- * and give them a tick loop plus helpers for the game page.
+ * window.OvOMods: register modules, toggle them, keybinds, saved settings,
+ * HUD elements, a tick loop, and helpers for the game page.
  * MIT License
  */
 (function (global) {
@@ -30,11 +31,11 @@
 
   if (global.OvOMods) return; // already loaded on this page
 
-  var LOADER_VERSION = '0.1.0';
+  var LOADER_VERSION = '0.2.0';
   var STORE_KEY = 'ovoModLoader:v1';
 
   // ---------------------------------------------------------------------------
-  // Saved settings (localStorage)
+  // Saved data (localStorage)
   // ---------------------------------------------------------------------------
   function readStore() {
     try {
@@ -46,10 +47,18 @@
   }
 
   var store = readStore();
-  store.enabled = store.enabled || {};   // { modId: true/false }
-  store.settings = store.settings || {}; // { modId: { key: value } }
-  store.extraMods = store.extraMods || []; // [ "https://.../my-mod.js" ]
-  store.menu = store.menu || {};         // menu position etc.
+  function ensureStore() {
+    store.enabled = store.enabled || {};     // { modId: bool }
+    store.settings = store.settings || {};   // { modId: { key: value } }
+    store.keybinds = store.keybinds || {};   // { modId: "KeyH" | "" }
+    store.bindModes = store.bindModes || {}; // { modId: "toggle" | "hold" }
+    store.hud = store.hud || {};             // { modId: { x, y } } as % of the window
+    store.extraMods = store.extraMods || []; // [ url ]
+    store.menu = store.menu || {};           // GUI state
+    store.client = store.client || {};       // GUI/theme settings
+    store.data = store.data || {};           // free storage for mods
+  }
+  ensureStore();
 
   // Saved right away (it's small), so nothing is lost if the page reloads.
   function save() {
@@ -78,31 +87,34 @@
       try { fn.apply(null, args); } catch (e) { console.error('[OvOMods] "' + name + '" listener failed:', e); }
     });
   }
+  function notify(title, text, kind) { emit('notify', { title: title, text: text || '', kind: kind || 'info' }); }
 
   // ---------------------------------------------------------------------------
-  // Game helpers
+  // Game helpers (engine-specific helpers live in ovo-api.js as OvOMods.ovo)
   // ---------------------------------------------------------------------------
   var game = {
-    /** Version id picked in the launcher (e.g. "1.4.5"), or null outside the launcher. */
-    get version() { return global.__OVO_VERSION__ || null; },
+    /** Version id picked in the launcher (e.g. "1.4.5"), or guessed from the page address. */
+    get version() {
+      if (global.__OVO_VERSION__) return global.__OVO_VERSION__;
+      var m = String(global.location && global.location.pathname || '').match(/\/(\d+\.\d+(?:\.\d+)?[a-z]?)\//i);
+      return m ? m[1] : null;
+    },
 
     /** The main game canvas, if there is one. */
     getCanvas: function () {
+      var c2 = document.getElementById('c2canvas');
+      if (c2) return c2;
       var canvases = document.querySelectorAll('canvas');
       var best = null;
       for (var i = 0; i < canvases.length; i++) {
         var c = canvases[i];
-        if (c.closest && c.closest('#ovo-mod-menu-host')) continue;
+        if (c.hasAttribute('data-ovo-overlay')) continue;
         if (!best || c.width * c.height > best.width * best.height) best = c;
       }
       return best;
     },
 
-    /**
-     * Best-effort access to the Construct engine runtime that OvO runs on.
-     * Returns null when it can't be reached (different builds expose it
-     * differently, and some don't expose it at all).
-     */
+    /** Best-effort access to the Construct engine runtime that OvO runs on (null if unavailable). */
     getRuntime: function () {
       try {
         if (typeof global.cr_getC2Runtime === 'function') return global.cr_getC2Runtime(); // Construct 2
@@ -130,12 +142,85 @@
   };
 
   // ---------------------------------------------------------------------------
-  // Mods
+  // HUD layer: draggable on-screen elements for HUD modules
+  // ---------------------------------------------------------------------------
+  var hudLayer = null;
+  function getHudLayer() {
+    if (hudLayer) return hudLayer;
+    hudLayer = document.createElement('div');
+    hudLayer.id = 'ovo-hud-layer';
+    hudLayer.setAttribute('data-ovo-ui', '');
+    var css = document.createElement('style');
+    css.textContent = [
+      '#ovo-hud-layer{position:fixed;inset:0;pointer-events:none;z-index:2147483600;font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;--ovo-accent:#7c5cff;--ovo-accent2:#22d3ee;--ovo-hud-bg:rgba(12,14,22,.62);--ovo-hud-text:#eef1ff;--ovo-hud-radius:10px;--ovo-hud-scale:1}',
+      '#ovo-hud-layer .ovo-hud{position:absolute;color:var(--ovo-hud-text);background:var(--ovo-hud-bg);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:var(--ovo-hud-radius);padding:6px 10px;font-size:13px;line-height:1.35;white-space:nowrap;box-shadow:0 6px 24px rgba(0,0,0,.35);transform-origin:top left;transform:scale(var(--ovo-hud-scale));user-select:none}',
+      '#ovo-hud-layer .ovo-hud.bare{background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0}',
+      '#ovo-hud-layer.editing{pointer-events:auto;background:rgba(0,0,0,.25)}',
+      '#ovo-hud-layer.editing .ovo-hud{cursor:grab;outline:1px dashed var(--ovo-accent);outline-offset:3px}',
+      '#ovo-hud-layer.editing .ovo-hud:active{cursor:grabbing}',
+      '#ovo-hud-layer .ovo-hud-label{display:none;position:absolute;top:-18px;left:0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ovo-accent)}',
+      '#ovo-hud-layer.editing .ovo-hud-label{display:block}',
+      '#ovo-hud-layer .acc{color:var(--ovo-accent)}',
+      '#ovo-hud-layer .dim{opacity:.65}',
+      '#ovo-hud-layer .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}'
+    ].join('');
+    hudLayer.appendChild(css);
+    (document.body || document.documentElement).appendChild(hudLayer);
+
+    // Dragging (only while the layer is in edit mode).
+    var drag = null;
+    hudLayer.addEventListener('pointerdown', function (e) {
+      if (!hudLayer.classList.contains('editing')) return;
+      var el = e.target.closest('.ovo-hud');
+      if (!el) return;
+      var r = el.getBoundingClientRect();
+      drag = { el: el, dx: e.clientX - r.left, dy: e.clientY - r.top };
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    hudLayer.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var x = Math.min(Math.max(0, e.clientX - drag.dx), global.innerWidth - 20);
+      var y = Math.min(Math.max(0, e.clientY - drag.dy), global.innerHeight - 20);
+      drag.el.style.left = (x / global.innerWidth * 100) + '%';
+      drag.el.style.top = (y / global.innerHeight * 100) + '%';
+    });
+    hudLayer.addEventListener('pointerup', function () {
+      if (!drag) return;
+      var id = drag.el.getAttribute('data-mod');
+      store.hud[id] = { x: parseFloat(drag.el.style.left), y: parseFloat(drag.el.style.top) };
+      save();
+      drag = null;
+    });
+    return hudLayer;
+  }
+
+  function createHud(mod, opts) {
+    opts = opts || {};
+    var el = document.createElement('div');
+    el.className = 'ovo-hud' + (opts.bare ? ' bare' : '');
+    el.setAttribute('data-mod', mod.id);
+    var pos = store.hud[mod.id] || mod.def.hudPos || { x: 1, y: 30 };
+    el.style.left = pos.x + '%';
+    el.style.top = pos.y + '%';
+    var label = document.createElement('div');
+    label.className = 'ovo-hud-label';
+    label.textContent = mod.name;
+    var body = document.createElement('div');
+    el.appendChild(label);
+    el.appendChild(body);
+    getHudLayer().appendChild(el);
+    el.body = body;
+    return el;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mods / modules
   // ---------------------------------------------------------------------------
   var mods = {};   // id -> mod record
   var order = [];  // registration order
 
-  var SETTING_TYPES = ['toggle', 'number', 'slider', 'text', 'select', 'color', 'key'];
+  var SETTING_TYPES = ['toggle', 'number', 'slider', 'text', 'select', 'color', 'key', 'button'];
 
   function normalizeSettings(defs) {
     var out = {};
@@ -157,9 +242,12 @@
         type: type,
         label: d.label || key,
         default: d.default,
-        min: d.min, max: d.max, step: d.step,
+        min: d.min, max: d.max, step: d.step, unit: d.unit || '',
         options: d.options || [],
-        description: d.description || ''
+        description: d.description || '',
+        showIf: d.showIf || null,
+        onClick: d.onClick || null,
+        group: d.group || ''
       };
     });
     return out;
@@ -169,18 +257,35 @@
     var offs = [];
     var ctx = {
       id: mod.id,
+      mod: mod.def,
       game: game,
+      get ovo() { return global.OvOMods.ovo; },
       log: function () {
         var a = Array.prototype.slice.call(arguments);
         console.log.apply(console, ['[' + mod.name + ']'].concat(a));
       },
       get: function (key) { return getSetting(mod.id, key); },
       set: function (key, value) { setSetting(mod.id, key, value); },
+      /** Saved storage for this mod (survives reloads). */
+      data: function () { store.data[mod.id] = store.data[mod.id] || {}; return store.data[mod.id]; },
+      saveData: save,
+      notify: function (text, kind) { notify(mod.name, text, kind); },
       /** Like OvOMods.on, but removed automatically when the mod is turned off. */
       on: function (name, fn) { var off = on(name, fn); offs.push(off); return off; },
+      /** addEventListener that is removed when the mod is turned off. */
+      listen: function (target, type, fn, opts) {
+        target.addEventListener(type, fn, opts);
+        offs.push(function () { target.removeEventListener(type, fn, opts); });
+      },
       /** Adds an element to the page that is removed when the mod is turned off. */
       addElement: function (el, parent) {
         (parent || document.body).appendChild(el);
+        offs.push(function () { if (el.parentNode) el.parentNode.removeChild(el); });
+        return el;
+      },
+      /** Creates a draggable HUD box (position saved). Removed when the mod is turned off. */
+      createHud: function (opts) {
+        var el = createHud(mod, opts);
         offs.push(function () { if (el.parentNode) el.parentNode.removeChild(el); });
         return el;
       },
@@ -202,7 +307,7 @@
     }
     if (mods[def.id]) {
       console.warn('[OvOMods] A mod with id "' + def.id + '" is already registered; skipping the duplicate.');
-      return mods[def.id];
+      return publicInfo(mods[def.id]);
     }
 
     var mod = {
@@ -211,6 +316,8 @@
       description: def.description || '',
       author: def.author || '',
       version: def.version || '',
+      category: def.category || 'Misc',
+      kind: def.kind === 'action' ? 'action' : 'toggle',
       versions: def.versions || null, // game versions this mod supports, null = all
       settings: normalizeSettings(def.settings),
       enabled: false,
@@ -221,12 +328,14 @@
     mods[mod.id] = mod;
     order.push(mod.id);
 
+    if (!store.keybinds.hasOwnProperty(mod.id) && def.keybind) store.keybinds[mod.id] = def.keybind;
+
     emit('modRegistered', publicInfo(mod));
 
-    var shouldEnable = store.enabled.hasOwnProperty(mod.id)
-      ? store.enabled[mod.id]
-      : !!def.enabledByDefault;
-    if (shouldEnable) enable(mod.id, { silentSave: true });
+    if (mod.kind === 'toggle') {
+      var shouldEnable = store.enabled.hasOwnProperty(mod.id) ? store.enabled[mod.id] : !!def.enabledByDefault;
+      if (shouldEnable) enable(mod.id, { silent: true });
+    }
 
     return publicInfo(mod);
   }
@@ -238,7 +347,7 @@
 
   function enable(id, opts) {
     var mod = mods[id];
-    if (!mod || mod.enabled) return false;
+    if (!mod || mod.enabled || mod.kind !== 'toggle') return false;
     if (!supportsCurrentVersion(mod)) {
       mod.error = 'Not made for OvO ' + game.version;
       emit('modChanged', publicInfo(mod));
@@ -255,12 +364,14 @@
       mod.ctx._cleanup();
       mod.ctx = null;
     }
-    if (!(opts && opts.silentSave)) { store.enabled[id] = mod.enabled; save(); }
+    store.enabled[id] = mod.enabled;
+    save();
     emit('modChanged', publicInfo(mod));
+    if (!(opts && opts.silent)) emit('modToggled', publicInfo(mod));
     return mod.enabled;
   }
 
-  function disable(id) {
+  function disable(id, opts) {
     var mod = mods[id];
     if (!mod || !mod.enabled) return false;
     try {
@@ -274,13 +385,38 @@
     store.enabled[id] = false;
     save();
     emit('modChanged', publicInfo(mod));
+    if (!(opts && opts.silent)) emit('modToggled', publicInfo(mod));
     return true;
   }
 
   function toggle(id) {
     var mod = mods[id];
     if (!mod) return false;
+    if (mod.kind === 'action') { run(id); return false; }
     return mod.enabled ? (disable(id), false) : enable(id);
+  }
+
+  /** Runs an action module (one-shot, like "Skip level"). */
+  var actionCtx = {};
+  function run(id) {
+    var mod = mods[id];
+    if (!mod || mod.kind !== 'action') return;
+    if (!actionCtx[id]) actionCtx[id] = makeContext(mod);
+    try {
+      var r = mod.def.onRun && mod.def.onRun(actionCtx[id]);
+      mod.error = null;
+      emit('modRan', publicInfo(mod), r);
+    } catch (e) {
+      mod.error = String(e && e.message || e);
+      console.error('[OvOMods] ' + mod.name + ' failed:', e);
+      notify(mod.name, mod.error, 'error');
+      emit('modChanged', publicInfo(mod));
+    }
+  }
+
+  function disableAll() {
+    order.forEach(function (id) { if (mods[id].enabled) disable(id, { silent: true }); });
+    emit('allDisabled');
   }
 
   function getSetting(id, key) {
@@ -322,11 +458,65 @@
     emit('settingChanged', id, null, null);
   }
 
+  function clickSettingButton(id, key) {
+    var mod = mods[id];
+    var s = mod && mod.settings[key];
+    if (!s || typeof s.onClick !== 'function') return;
+    var ctx = mod.ctx || actionCtx[id] || (actionCtx[id] = makeContext(mod));
+    try { s.onClick(ctx); } catch (e) { console.error(e); notify(mod.name, String(e.message || e), 'error'); }
+  }
+
+  // --- keybinds --------------------------------------------------------------
+  function getKeybind(id) { return store.keybinds[id] || ''; }
+  function setKeybind(id, code) {
+    store.keybinds[id] = code || '';
+    save();
+    emit('keybindChanged', id, code || '');
+  }
+  function getBindMode(id) { return store.bindModes[id] || 'toggle'; }
+  function setBindMode(id, mode) {
+    store.bindModes[id] = mode === 'hold' ? 'hold' : 'toggle';
+    save();
+    emit('keybindChanged', id, getKeybind(id));
+  }
+
+  var keybindsPaused = false;
+  function isTyping(e) {
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (!n || !n.tagName) continue;
+      var tag = n.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || n.isContentEditable) return true;
+    }
+    return false;
+  }
+  var held = {};
+  global.addEventListener('keydown', function (e) {
+    if (keybindsPaused || e.repeat || isTyping(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    order.forEach(function (id) {
+      if (store.keybinds[id] && store.keybinds[id] === e.code) {
+        var mod = mods[id];
+        if (mod.kind === 'toggle' && getBindMode(id) === 'hold') {
+          if (!mod.enabled) { held[id] = true; enable(id); }
+        } else {
+          toggle(id);
+        }
+      }
+    });
+  }, true);
+  global.addEventListener('keyup', function (e) {
+    order.forEach(function (id) {
+      if (held[id] && store.keybinds[id] === e.code) { held[id] = false; disable(id); }
+    });
+  }, true);
+
   function publicInfo(mod) {
     return {
       id: mod.id, name: mod.name, description: mod.description, author: mod.author,
       version: mod.version, versions: mod.versions, enabled: mod.enabled, error: mod.error,
-      settings: mod.settings
+      category: mod.category, kind: mod.kind, settings: mod.settings,
+      keybind: getKeybind(mod.id), bindMode: getBindMode(mod.id)
     };
   }
 
@@ -365,6 +555,35 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Config export / import / reset
+  // ---------------------------------------------------------------------------
+  function exportConfig() {
+    return JSON.stringify({ ovoModLoader: LOADER_VERSION, store: store });
+  }
+  function importConfig(text) {
+    var parsed = JSON.parse(text);
+    var next = parsed && parsed.store;
+    if (!next || typeof next !== 'object') throw new Error('That is not an OvO Mod Loader config.');
+    disableAll();
+    Object.keys(store).forEach(function (k) { delete store[k]; });
+    Object.keys(next).forEach(function (k) { store[k] = next[k]; });
+    ensureStore();
+    save();
+    order.forEach(function (id) { if (store.enabled[id]) enable(id, { silent: true }); });
+    emit('configLoaded');
+  }
+  function resetAll() {
+    disableAll();
+    var extra = store.extraMods;
+    Object.keys(store).forEach(function (k) { delete store[k]; });
+    ensureStore();
+    store.extraMods = extra;
+    save();
+    order.forEach(function (id) { if (mods[id].def.enabledByDefault) enable(id, { silent: true }); });
+    emit('configLoaded');
+  }
+
+  // ---------------------------------------------------------------------------
   // Tick loop (onTick(ctx, dtSeconds) for enabled mods)
   // ---------------------------------------------------------------------------
   var last = 0;
@@ -395,321 +614,1300 @@
     enable: enable,
     disable: disable,
     toggle: toggle,
+    run: run,
+    disableAll: disableAll,
     isEnabled: function (id) { return !!(mods[id] && mods[id].enabled); },
+    get: function (id) { return mods[id] ? publicInfo(mods[id]) : null; },
     list: list,
     getSetting: getSetting,
     setSetting: setSetting,
     resetSettings: resetSettings,
+    clickSettingButton: clickSettingButton,
+    getKeybind: getKeybind,
+    setKeybind: setKeybind,
+    getBindMode: getBindMode,
+    setBindMode: setBindMode,
+    pauseKeybinds: function (paused) { keybindsPaused = !!paused; },
     on: on,
     emit: emit,
+    notify: notify,
     game: game,
+    hudLayer: getHudLayer,
     loadModFromUrl: loadModFromUrl,
     forgetModUrl: forgetModUrl,
+    exportConfig: exportConfig,
+    importConfig: importConfig,
+    resetAll: resetAll,
     get extraMods() { return store.extraMods.slice(); },
     _store: store,
     _save: save
   };
 
   emit('ready');
-  console.log('%c[OvOMods] mod loader ' + LOADER_VERSION + ' ready', 'color:#7cf');
+  console.log('%c[OvOMods] mod loader ' + LOADER_VERSION + ' ready', 'color:#a78bfa');
 })(window);
 
 })();
 
-// ----- src/menu.js -----
+// ----- src/ovo-api.js -----
 ;(function(){
 /*!
- * OvO Mod Loader - mod menu
- * In-game panel for turning mods on/off and changing their settings.
- * Open/close with the ` key (top-left, under Esc) or the floating "Mods" button.
+ * OvO Mod Loader - OvO engine helpers (OvOMods.ovo)
+ * Finds the player, hazards, portals etc. inside OvO's Construct 2 runtime,
+ * converts game positions to the screen, and gives mods a shared overlay
+ * canvas plus level events. Objects are matched by their image names
+ * (collider, spike, portal...), which stay the same across 1.4.x builds.
  * MIT License
  */
 (function (global) {
   'use strict';
 
   var M = global.OvOMods;
-  if (!M) { console.error('[OvOMods] menu.js needs ovo-mods.js to load first'); return; }
-  if (global.__ovoModMenuLoaded) return;
-  global.__ovoModMenuLoaded = true;
+  if (!M) { console.error('[OvOMods] ovo-api.js needs ovo-mods.js first'); return; }
+  if (M.ovo) return;
+
+  var api = {};
+  M.ovo = api;
+
+  // Object groups by image name. Used by hitboxes, ESP, god mode, etc.
+  api.GROUPS = {
+    player: ['collider'],
+    body: ['body', 'head', 'leftarm'],
+    spikes: ['spike', 'spike2'],
+    rockets: ['rocket', 'rocketlauncher'],
+    portals: ['portal'],
+    flag: ['endflag'],
+    coins: ['coin'],
+    jumpboost: ['jumpboost'],
+    gravity: ['gravityzone'],
+    solids: ['solid', 'solid2', 'solid3', 'solidmove', 'groundpoundsolid'],
+    jumpthrough: ['jumpthrough'],
+    triggers: ['buttontrigger', 'triggerarea', 'noentry', 'cameratrigger', 'movearea'],
+    decor: ['decor', 'decor2', 'bgparticles', 'particles', 'particles2', 'particlesbg', 'particlesbg2', 'pulse']
+  };
+
+  // ---------------------------------------------------------------------------
+  // Runtime access
+  // ---------------------------------------------------------------------------
+  api.rt = function () {
+    var rt = M.game.getRuntime();
+    return rt && rt.types && rt.layouts ? rt : null;
+  };
+  api.ready = function () { var rt = api.rt(); return !!(rt && rt.running_layout); };
+
+  var texCache = new WeakMap();
+  api.texName = function (type) {
+    if (!type || type.is_family) return '';
+    if (texCache.has(type)) return texCache.get(type);
+    var tex = '';
+    try {
+      if (type.animations && type.animations[0] && type.animations[0].frames[0]) tex = type.animations[0].frames[0].texture_file || '';
+      if (!tex && type.texture_file) tex = type.texture_file;
+    } catch (e) { /* ignore */ }
+    tex = String(tex).split('/').pop().replace(/-sheet\d+\.png$/i, '').replace(/\.(png|jpe?g|webp)$/i, '').toLowerCase();
+    texCache.set(type, tex);
+    return tex;
+  };
+
+  var typeCache = { rt: null, map: null };
+  api.typesByTex = function (names) {
+    var rt = api.rt();
+    if (!rt) return [];
+    if (typeCache.rt !== rt) {
+      typeCache.rt = rt;
+      typeCache.map = {};
+      Object.keys(rt.types).forEach(function (k) {
+        var t = rt.types[k];
+        var n = api.texName(t);
+        if (n) (typeCache.map[n] = typeCache.map[n] || []).push(t);
+      });
+    }
+    var out = [];
+    (Array.isArray(names) ? names : [names]).forEach(function (n) {
+      (typeCache.map[n] || []).forEach(function (t) { out.push(t); });
+    });
+    return out;
+  };
+
+  /** All live instances for a group name (see GROUPS) or a list of image names. */
+  api.instances = function (groupOrNames) {
+    var names = typeof groupOrNames === 'string' ? (api.GROUPS[groupOrNames] || [groupOrNames]) : groupOrNames;
+    var out = [];
+    api.typesByTex(names).forEach(function (t) {
+      for (var i = 0; i < t.instances.length; i++) out.push(t.instances[i]);
+    });
+    return out;
+  };
+
+  /** Members of every family that contains a type with one of these image names. */
+  api.familyMembersOf = function (names) {
+    var rt = api.rt();
+    if (!rt) return [];
+    var seeds = api.typesByTex(names);
+    var out = [];
+    Object.keys(rt.types).forEach(function (k) {
+      var f = rt.types[k];
+      if (!f.is_family || !f.members) return;
+      if (f.members.some(function (m) { return seeds.indexOf(m) !== -1; })) {
+        f.members.forEach(function (m) { if (out.indexOf(m) === -1) out.push(m); });
+      }
+    });
+    return out;
+  };
+  /** Live instances of the player's visible parts (body, head, arms, skins). */
+  api.playerParts = function () {
+    var types = api.familyMembersOf(['head']).concat(api.familyMembersOf(['skin1']));
+    var out = [];
+    types.forEach(function (t) { for (var i = 0; i < t.instances.length; i++) out.push(t.instances[i]); });
+    return out;
+  };
+
+  api.behavior = function (inst, name) {
+    if (!inst || !inst.behavior_insts) return null;
+    for (var i = 0; i < inst.behavior_insts.length; i++) {
+      var b = inst.behavior_insts[i];
+      if (b.type && b.type.name === name) return b;
+    }
+    return null;
+  };
+
+  /** The player's collider (the object with the Platform behavior). */
+  api.player = function () {
+    var rt = api.rt();
+    if (!rt) return null;
+    var list = api.instances('player');
+    for (var i = 0; i < list.length; i++) if (api.behavior(list[i], 'Platform')) return list[i];
+    // Fallback: any instance with a Platform behavior.
+    var keys = Object.keys(rt.types);
+    for (var k = 0; k < keys.length; k++) {
+      var t = rt.types[keys[k]];
+      if (t.is_family || !t.behaviors || !t.instances.length) continue;
+      for (var j = 0; j < t.behaviors.length; j++) {
+        if (t.behaviors[j].name === 'Platform') return t.instances[0];
+      }
+    }
+    return null;
+  };
+  api.platform = function () { return api.behavior(api.player(), 'Platform'); };
+  api.onFloor = function () {
+    var p = api.platform();
+    try { return !!(p && p.isOnFloor()); } catch (e) { return false; }
+  };
+
+  api.setPos = function (inst, x, y) {
+    if (!inst) return;
+    inst.x = x;
+    inst.y = y;
+    if (inst.set_bbox_changed) inst.set_bbox_changed();
+    api.redraw();
+  };
+  api.redraw = function () { var rt = api.rt(); if (rt) rt.redraw = true; };
+
+  // ---------------------------------------------------------------------------
+  // Layouts / levels
+  // ---------------------------------------------------------------------------
+  api.layoutName = function () { var rt = api.rt(); return rt && rt.running_layout ? rt.running_layout.name : ''; };
+  api.levelNumber = function (name) {
+    var m = String(name == null ? api.layoutName() : name).match(/^Level (\d+)$/);
+    return m ? Number(m[1]) : null;
+  };
+  api.inLevel = function () { return api.levelNumber() !== null && !!api.player(); };
+  api.levels = function () {
+    var rt = api.rt();
+    if (!rt) return [];
+    return Object.keys(rt.layouts).filter(function (n) { return /^Level \d+$/.test(n); })
+      .sort(function (a, b) { return api.levelNumber(a) - api.levelNumber(b); });
+  };
+  var manualNavAt = 0;
+  api.goTo = function (layoutName) {
+    var rt = api.rt();
+    if (!rt || !rt.layouts[layoutName]) return false;
+    manualNavAt = performance.now();
+    rt.changelayout = rt.layouts[layoutName];
+    return true;
+  };
+  api.goToLevel = function (n) { return api.goTo('Level ' + n); };
+  api.restart = function () { return api.goTo(api.layoutName()); };
+  api.nextLevel = function () {
+    var n = api.levelNumber();
+    if (n === null) return false;
+    var list = api.levels();
+    var i = list.indexOf('Level ' + n);
+    return i >= 0 && i < list.length - 1 ? api.goTo(list[i + 1]) : false;
+  };
+  api.prevLevel = function () {
+    var n = api.levelNumber();
+    if (n === null) return false;
+    var list = api.levels();
+    var i = list.indexOf('Level ' + n);
+    return i > 0 ? api.goTo(list[i - 1]) : false;
+  };
+
+  api.globalVar = function (name) {
+    var rt = api.rt();
+    if (!rt || !rt.all_global_vars) return undefined;
+    for (var i = 0; i < rt.all_global_vars.length; i++) if (rt.all_global_vars[i].name === name) return rt.all_global_vars[i].data;
+    return undefined;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Screen <-> game coordinates
+  // ---------------------------------------------------------------------------
+  api.canvas = function () { return M.game.getCanvas(); };
+
+  function viewScale(rt, rect) {
+    var w = rt.width;
+    if (rt.isRetina && rt.devicePixelRatio) w /= rt.devicePixelRatio;
+    return w ? rect.width / w : 1;
+  }
+
+  /** Game (layer) position -> position in page CSS pixels. */
+  api.toScreen = function (layer, x, y) {
+    var rt = api.rt(), cv = api.canvas();
+    if (!rt || !cv || !layer || !layer.layerToCanvas) return null;
+    var rect = cv.getBoundingClientRect();
+    var s = viewScale(rt, rect);
+    return {
+      x: rect.left + layer.layerToCanvas(x, y, true, false) * s,
+      y: rect.top + layer.layerToCanvas(x, y, false, false) * s
+    };
+  };
+
+  /** Page CSS pixel position -> game (layer) position. */
+  api.toLayer = function (layer, clientX, clientY) {
+    var rt = api.rt(), cv = api.canvas();
+    if (!rt || !cv || !layer || !layer.canvasToLayer) return null;
+    var rect = cv.getBoundingClientRect();
+    var s = viewScale(rt, rect);
+    var cx = (clientX - rect.left) / s, cy = (clientY - rect.top) / s;
+    return { x: layer.canvasToLayer(cx, cy, true, false), y: layer.canvasToLayer(cx, cy, false, false) };
+  };
+
+  /** Screen-space outline of an instance: its collision polygon, or its box. */
+  api.outline = function (inst) {
+    if (!inst || !inst.layer) return null;
+    var pts = [];
+    try {
+      if (inst.update_bbox) inst.update_bbox();
+      var poly = inst.collision_poly;
+      if (poly && poly.pts_count > 2 && !(poly.is_empty && poly.is_empty())) {
+        poly.cache_poly(inst.width, inst.height, inst.angle || 0);
+        for (var i = 0; i < poly.pts_count; i++) {
+          pts.push(api.toScreen(inst.layer, inst.x + poly.pts_cache[i * 2], inst.y + poly.pts_cache[i * 2 + 1]));
+        }
+      } else if (inst.bquad) {
+        var q = inst.bquad;
+        pts.push(api.toScreen(inst.layer, q.tlx, q.tly), api.toScreen(inst.layer, q.trx, q.try_),
+          api.toScreen(inst.layer, q.brx, q.bry), api.toScreen(inst.layer, q.blx, q.bly));
+      }
+    } catch (e) { return null; }
+    return pts.length && pts[0] ? pts : null;
+  };
+
+  api.center = function (inst) {
+    if (!inst || !inst.layer) return null;
+    if (inst.update_bbox) inst.update_bbox();
+    var b = inst.bbox;
+    var cx = b ? (b.left + b.right) / 2 : inst.x, cy = b ? (b.top + b.bottom) / 2 : inst.y;
+    return api.toScreen(inst.layer, cx, cy);
+  };
+
+  // ---------------------------------------------------------------------------
+  // Shared overlay canvas (drawn after each game frame)
+  // ---------------------------------------------------------------------------
+  var overlay = null, octx = null, drawers = [];
+  function ensureOverlay() {
+    if (overlay) return;
+    overlay = document.createElement('canvas');
+    overlay.setAttribute('data-ovo-overlay', '');
+    overlay.setAttribute('data-ovo-ui', '');
+    overlay.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500';
+    (document.body || document.documentElement).appendChild(overlay);
+    octx = overlay.getContext('2d');
+  }
+  /** Adds fn(g, info) to run every frame on a full-window overlay canvas. Returns a remover. */
+  api.onDraw = function (fn, order) {
+    ensureOverlay();
+    var d = { fn: fn, order: order || 0 };
+    drawers.push(d);
+    drawers.sort(function (a, b) { return a.order - b.order; });
+    return function () {
+      var i = drawers.indexOf(d);
+      if (i >= 0) drawers.splice(i, 1);
+      if (!drawers.length && octx) octx.clearRect(0, 0, overlay.width, overlay.height);
+    };
+  };
+  function drawOverlay() {
+    if (!overlay) return;
+    var dpr = global.devicePixelRatio || 1;
+    var w = Math.round(global.innerWidth * dpr), h = Math.round(global.innerHeight * dpr);
+    if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, w, h);
+    if (!drawers.length || !api.ready()) return;
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var info = { player: api.player(), rt: api.rt(), width: global.innerWidth, height: global.innerHeight };
+    for (var i = 0; i < drawers.length; i++) {
+      octx.save();
+      try { drawers[i].fn(octx, info); } catch (e) { console.error('[OvOMods] overlay drawer failed', e); }
+      octx.restore();
+    }
+  }
+
+  /** Draws a polygon from screen points. */
+  api.drawPoly = function (g, pts, stroke, fill, width) {
+    if (!pts || pts.length < 2) return;
+    g.beginPath();
+    g.moveTo(pts[0].x, pts[0].y);
+    for (var i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = width || 1.5; g.stroke(); }
+  };
+  api.hexA = function (hex, a) {
+    var h = String(hex || '#ffffff').replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    var n = parseInt(h, 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  };
+
+  // ---------------------------------------------------------------------------
+  // Tick hooks: run code right before / after each game tick
+  // ---------------------------------------------------------------------------
+  var before = [], after = [], beforeDraw = [];
+  /** fn(rt) runs after the game's logic, right before it draws (good for visual changes). */
+  api.onBeforeDraw = function (fn) { beforeDraw.push(fn); return function () { var i = beforeDraw.indexOf(fn); if (i >= 0) beforeDraw.splice(i, 1); }; };
+  api.onBeforeTick = function (fn) { before.push(fn); return function () { var i = before.indexOf(fn); if (i >= 0) before.splice(i, 1); }; };
+  api.onAfterTick = function (fn) { after.push(fn); return function () { var i = after.indexOf(fn); if (i >= 0) after.splice(i, 1); }; };
+
+  var hookedRt = null;
+  function hook() {
+    var rt = api.rt();
+    if (!rt || hookedRt === rt || typeof rt.tick !== 'function') return !!hookedRt;
+    var orig = rt.tick;
+    rt.tick = function () {
+      for (var i = 0; i < before.length; i++) { try { before[i](rt); } catch (e) { console.error(e); } }
+      var r = orig.apply(this, arguments);
+      for (var j = 0; j < after.length; j++) { try { after[j](rt); } catch (e) { console.error(e); } }
+      return r;
+    };
+    // Run "before draw" handlers between the game's logic and its rendering.
+    ['drawGL', 'draw'].forEach(function (fnName) {
+      if (typeof rt[fnName] !== 'function') return;
+      var origDraw = rt[fnName];
+      rt[fnName] = function () {
+        for (var i = 0; i < beforeDraw.length; i++) { try { beforeDraw[i](rt); } catch (e) { console.error(e); } }
+        return origDraw.apply(this, arguments);
+      };
+    });
+    hookedRt = rt;
+    M.emit('ovoReady', rt);
+    return true;
+  }
+  api.hooked = function () { return !!hookedRt; };
+
+  // ---------------------------------------------------------------------------
+  // Level events: layoutChanged, levelStart, respawn, levelComplete
+  // ---------------------------------------------------------------------------
+  var lastLayout = null, lastPlayerUid = null, lastBeat = 0, levelStartTime = 0, completedThisLevel = false;
+  api.levelTime = function () { return levelStartTime ? (performance.now() - levelStartTime) / 1000 : 0; };
+
+  function watch() {
+    var name = api.layoutName();
+    var p = api.player();
+    var uid = p ? p.uid : null;
+    if (name !== lastLayout) {
+      var prev = lastLayout;
+      // Finished a level by reaching the next one (and not by a skip/warp hotkey)?
+      var pn = api.levelNumber(prev), nn = api.levelNumber(name);
+      if (pn !== null && !completedThisLevel && performance.now() - manualNavAt > 1500 && nn === pn + 1) {
+        M.emit('levelComplete', prev, api.levelTime());
+      }
+      completedThisLevel = false;
+      lastLayout = name;
+      lastPlayerUid = uid;
+      levelStartTime = performance.now();
+      M.emit('layoutChanged', name, prev);
+      if (api.levelNumber(name) !== null) M.emit('levelStart', name, { restart: false });
+    } else if (uid !== null && uid !== lastPlayerUid) {
+      lastPlayerUid = uid;
+      levelStartTime = performance.now();
+      M.emit('respawn', name);
+      if (api.levelNumber(name) !== null) M.emit('levelStart', name, { restart: true });
+    }
+    var beat = Number(api.globalVar('justBeatTheDamnLevel')) || 0;
+    if (beat && !lastBeat && api.levelNumber(name) !== null && !completedThisLevel) {
+      completedThisLevel = true;
+      M.emit('levelComplete', name, api.levelTime());
+    }
+    lastBeat = beat;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Keyboard state (for keystrokes, fly, noclip...)
+  // ---------------------------------------------------------------------------
+  api.keys = {};
+  global.addEventListener('keydown', function (e) { api.keys[e.code] = true; }, true);
+  global.addEventListener('keyup', function (e) { api.keys[e.code] = false; }, true);
+  global.addEventListener('blur', function () { api.keys = {}; });
+  api.down = function () {
+    for (var i = 0; i < arguments.length; i++) if (api.keys[arguments[i]]) return true;
+    return false;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Shared state helpers for mods
+  // ---------------------------------------------------------------------------
+
+  /** Original value of a property the first time a mod touched it (per object). */
+  var bases = new WeakMap();
+  api.base = function (obj, key) {
+    if (!obj) return undefined;
+    var b = bases.get(obj);
+    if (!b) { b = {}; bases.set(obj, b); }
+    if (!b.hasOwnProperty(key)) b[key] = obj[key];
+    return b[key];
+  };
+  /** Put a property back to its original value (if a mod changed it). */
+  api.restore = function (obj, key) {
+    var b = obj && bases.get(obj);
+    if (b && b.hasOwnProperty(key)) obj[key] = b[key];
+  };
+
+  /**
+   * Multiply / override a property without fighting the game: if the game
+   * changes the value itself (e.g. while sliding or in a gravity zone), that
+   * new value becomes the base and the mod's change is applied on top.
+   */
+  var mods = new WeakMap();
+  function rec(obj, key) {
+    var m = mods.get(obj);
+    if (!m) { m = {}; mods.set(obj, m); }
+    var r = m[key];
+    if (!r || obj[key] !== r.set) { r = m[key] = { base: obj[key], set: obj[key] }; }
+    return r;
+  }
+  api.scale = function (obj, key, mult) {
+    if (!obj || typeof obj[key] !== 'number') return;
+    var r = rec(obj, key);
+    r.set = r.base * mult;
+    obj[key] = r.set;
+  };
+  api.override = function (obj, key, value) {
+    if (!obj) return;
+    var r = rec(obj, key);
+    r.set = value;
+    obj[key] = value;
+  };
+  /** Undo api.scale / api.override (only if the game hasn't changed it since). */
+  api.unset = function (obj, key) {
+    var m = obj && mods.get(obj);
+    var r = m && m[key];
+    if (r && obj[key] === r.set) obj[key] = r.base;
+    if (m) delete m[key];
+  };
+
+  /** Hazards (spikes, rockets) can't hurt the player while any mod holds a lock. */
+  var hazardLocks = {}, hazardTouched = [];
+  api.lockHazards = function (owner, on) {
+    if (on) hazardLocks[owner] = true; else delete hazardLocks[owner];
+    if (!Object.keys(hazardLocks).length) {
+      hazardTouched.forEach(function (inst) { inst.collisionsEnabled = true; });
+      hazardTouched = [];
+    }
+  };
+  function applyHazardLocks() {
+    if (!Object.keys(hazardLocks).length) return;
+    var list = api.instances(api.GROUPS.spikes.concat(api.GROUPS.rockets));
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].collisionsEnabled !== false) { list[i].collisionsEnabled = false; hazardTouched.push(list[i]); }
+    }
+    if (hazardTouched.length > 2000) hazardTouched = hazardTouched.filter(function (x) { return !x.destroyed && x.type; }).slice(-500);
+  }
+  api.onBeforeTick(applyHazardLocks);
+
+  /** CSS filters on the game canvas, combined from several mods. */
+  var filters = {};
+  api.setFilter = function (owner, css) {
+    if (css) filters[owner] = css; else delete filters[owner];
+    var cv = api.canvas();
+    if (cv) cv.style.filter = Object.keys(filters).map(function (k) { return filters[k]; }).join(' ');
+  };
+  /** CSS transforms on the game canvas, combined from several mods. */
+  var transforms = {};
+  api.setTransform = function (owner, css) {
+    if (css) transforms[owner] = css; else delete transforms[owner];
+    var cv = api.canvas();
+    if (cv) cv.style.transform = Object.keys(transforms).map(function (k) { return transforms[k]; }).join(' ');
+  };
+
+  /** Is one of the "jump" keys held? (Up arrow, W or Space by default.) */
+  api.jumpHeld = function () { return api.down('ArrowUp', 'KeyW', 'Space'); };
+  /** -1 left, 1 right, 0 none, from arrows / A-D. */
+  api.inputX = function () { return (api.down('ArrowRight', 'KeyD') ? 1 : 0) - (api.down('ArrowLeft', 'KeyA') ? 1 : 0); };
+  api.inputY = function () { return (api.down('ArrowDown', 'KeyS') ? 1 : 0) - (api.down('ArrowUp', 'KeyW', 'Space') ? 1 : 0); };
+
+  // ---------------------------------------------------------------------------
+  // Main loop: hook when the runtime appears, watch levels, draw overlay
+  // ---------------------------------------------------------------------------
+  M.on('tick', function () {
+    if (!hookedRt || hookedRt !== api.rt()) hook();
+    if (api.ready()) watch();
+    drawOverlay();
+  });
+})(window);
+
+})();
+
+// ----- src/client.js -----
+;(function(){
+/*!
+ * OvO Mod Loader - "OvO Client" GUI
+ * Category sidebar, module grid, per-module keybinds and settings, theme
+ * settings, HUD editor and toasts. Hides the host site's own mod menu.
+ * Open/close with ` (changeable in Client Settings).
+ * MIT License
+ */
+(function (global) {
+  'use strict';
+
+  var M = global.OvOMods;
+  if (!M) { console.error('[OvOMods] client.js needs ovo-mods.js first'); return; }
+  if (global.__ovoClientLoaded) return;
+  global.__ovoClientLoaded = true;
 
   var store = M._store;
-  var HOTKEY = 'Backquote';
+  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Misc'];
+  var ICONS = {
+    Movement: '<path d="M13 4l7 8-7 8M4 12h15"/>',
+    Player: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.2-4 4-6 7-6s5.8 2 7 6"/>',
+    World: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5S14.6 18.1 12 20.5M12 3.5C9.4 5.9 8.2 8.7 8.2 12s1.2 6.1 3.8 8.5"/>',
+    Render: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    HUD: '<rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M8 20h8M12 16.5V20"/>',
+    Misc: '<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>',
+    Settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+    HUDEdit: '<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
+    Search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+    Close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    Bolt: '<path d="M13 2L4.5 13.5H12L11 22l8.5-11.5H12z"/>'
+  };
+  function icon(name, size) {
+    return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  }
 
+  var DEFAULTS = {
+    accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
+    animations: true, toasts: true, toastPos: 'bottom-right', hudScale: 1, hudOpacity: 0.62, hudRadius: 10,
+    hideSiteMenu: true, cardStyle: 'grid'
+  };
+  function cfg(k) { return store.client.hasOwnProperty(k) ? store.client[k] : DEFAULTS[k]; }
+  function setCfg(k, v) { store.client[k] = v; M._save(); applyTheme(); }
+
+  function keyName(code) {
+    if (!code) return 'None';
+    return String(code).replace(/^Key/, '').replace(/^Digit/, '').replace(/^Arrow/, '↑').replace('↑Up', '↑').replace('↑Down', '↓').replace('↑Left', '←').replace('↑Right', '→')
+      .replace('Backquote', '`').replace('ShiftLeft', 'LShift').replace('ShiftRight', 'RShift').replace('ControlLeft', 'LCtrl').replace('ControlRight', 'RCtrl')
+      .replace('AltLeft', 'LAlt').replace('AltRight', 'RAlt').replace('BracketLeft', '[').replace('BracketRight', ']').replace('Semicolon', ';').replace('Quote', "'")
+      .replace('Comma', ',').replace('Period', '.').replace('Slash', '/').replace('Backslash', '\\').replace('Minus', '-').replace('Equal', '=').replace('Numpad', 'Num ');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Styles
+  // ---------------------------------------------------------------------------
   var CSS = [
     ':host{all:initial}',
-    '*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}',
-    '.fab{position:fixed;right:12px;bottom:12px;z-index:2147483646;background:#151a22;color:#e9eef5;border:1px solid #2f3a4a;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;opacity:.75;transition:opacity .15s}',
+    '*{box-sizing:border-box;font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}',
+    '.root{--a:#7c5cff;--a2:#22d3ee;--bg:rgba(13,15,24,.86);--panel:rgba(255,255,255,.035);--panel2:rgba(255,255,255,.06);--line:rgba(255,255,255,.08);--text:#eef0fb;--muted:#9aa3bd;--dim:#69708a;--scale:1;color:var(--text);font-size:13px}',
+    '.backdrop{position:fixed;inset:0;z-index:2147483640;background:rgba(5,6,12,var(--dimv,.5));opacity:0;pointer-events:none;transition:opacity .22s ease}',
+    '.root.blur .backdrop{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}',
+    '.root.open .backdrop{opacity:1;pointer-events:auto}',
+    '.win{position:fixed;left:50%;top:50%;z-index:2147483641;width:min(1040px,calc(100vw - 32px));height:min(640px,calc(100vh - 32px));display:grid;grid-template-columns:218px 1fr;border-radius:18px;overflow:hidden;background:var(--bg);border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.02) inset,0 0 60px -20px var(--a);transform:translate(-50%,-50%) scale(calc(var(--scale)*.96));opacity:0;pointer-events:none;transition:transform .24s cubic-bezier(.2,.8,.2,1),opacity .2s ease}',
+    '.root.blur .win{backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%)}',
+    '.root.open .win{opacity:1;pointer-events:auto;transform:translate(-50%,-50%) scale(var(--scale))}',
+    '.root.noanim *{transition:none!important;animation:none!important}',
+    '.win:before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,var(--a),var(--a2));opacity:.9}',
+    /* sidebar */
+    '.side{display:flex;flex-direction:column;padding:18px 12px;background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.01));border-right:1px solid var(--line);min-height:0}',
+    '.brand{display:flex;align-items:center;gap:10px;padding:2px 8px 18px}',
+    '.logo{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,var(--a),var(--a2));color:#fff;font-weight:900;font-size:13px;letter-spacing:-.5px;box-shadow:0 6px 20px -6px var(--a)}',
+    '.brand b{display:block;font-size:15px;letter-spacing:.02em;background:linear-gradient(90deg,#fff,#c9cdf5);-webkit-background-clip:text;background-clip:text;color:transparent}',
+    '.brand small{display:block;color:var(--dim);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}',
+    '.navlbl{color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:10px 10px 6px}',
+    '.nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--muted);padding:9px 10px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}',
+    '.nav:hover{background:var(--panel2);color:var(--text)}',
+    '.nav.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a) 26%,transparent),transparent);color:#fff}',
+    '.nav.on:before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--a);box-shadow:0 0 12px var(--a)}',
+    '.nav .cnt{margin-left:auto;font-size:11px;color:var(--dim);font-weight:700;background:var(--panel);border-radius:999px;padding:1px 7px;min-width:22px;text-align:center}',
+    '.nav.on .cnt{color:#fff;background:color-mix(in srgb,var(--a) 45%,transparent)}',
+    '.side .grow{flex:1}',
+    '.foot{color:var(--dim);font-size:11px;padding:10px 10px 0;line-height:1.5}',
+    /* main */
+    '.main{display:flex;flex-direction:column;min-width:0;min-height:0}',
+    '.top{display:flex;align-items:center;gap:10px;padding:16px 18px 12px}',
+    '.top h2{margin:0;font-size:19px;font-weight:750;letter-spacing:-.01em;flex:none}',
+    '.top .sub{color:var(--dim);font-size:12px;font-weight:600}',
+    '.search{display:flex;align-items:center;gap:8px;margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 10px;color:var(--dim);width:min(280px,40%);transition:border-color .15s,background .15s}',
+    '.search:focus-within{border-color:color-mix(in srgb,var(--a) 70%,transparent);background:var(--panel2)}',
+    '.search input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--text);font-size:13px;padding:8px 0}',
+    '.chip{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;padding:6px 11px;font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap}',
+    '.chip.on{border-color:transparent;background:color-mix(in srgb,var(--a) 30%,transparent);color:#fff}',
+    '.iconbtn{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer;flex:none}',
+    '.iconbtn:hover{color:#fff;background:var(--panel2)}',
+    '.body{flex:1;display:grid;grid-template-columns:1fr 0px;min-height:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1)}',
+    '.body.detail{grid-template-columns:1fr 330px}',
+    '.grid{overflow:auto;padding:4px 18px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;align-content:start}',
+    '.grid.list{grid-template-columns:1fr}',
+    '.grid::-webkit-scrollbar,.detail-pane::-webkit-scrollbar,.page::-webkit-scrollbar{width:8px}',
+    '.grid::-webkit-scrollbar-thumb,.detail-pane::-webkit-scrollbar-thumb,.page::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}',
+    '.card{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 13px 11px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:92px;outline:none}',
+    '.card:hover,.card:focus-visible{background:var(--panel2);transform:translateY(-1px);border-color:rgba(255,255,255,.14)}',
+    '.card.sel{border-color:color-mix(in srgb,var(--a) 70%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 40%,transparent) inset}',
+    '.card.en{background:linear-gradient(160deg,color-mix(in srgb,var(--a) 20%,transparent),color-mix(in srgb,var(--a2) 6%,transparent) 70%);border-color:color-mix(in srgb,var(--a) 45%,transparent)}',
+    '.card .hd{display:flex;align-items:center;gap:8px}',
+    '.card .nm{font-weight:700;font-size:13.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.card .ds{flex:none;color:var(--muted);font-size:12px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+    '.card .hd,.card .ft{flex:none}',
+    '.card .ft{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:2px}',
+    '.kbd{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;font-weight:700;color:var(--muted);background:rgba(255,255,255,.06);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px}',
+    '.tag{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}',
+    '.tag.act{color:var(--a2)}',
+    '.err{color:#ff8f8f;font-size:11.5px}',
+    '.sw{position:relative;width:38px;height:22px;flex:none;border-radius:999px;background:rgba(255,255,255,.12);border:0;cursor:pointer;transition:background .18s;padding:0}',
+    '.sw:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.4);transition:transform .2s cubic-bezier(.3,1.4,.5,1)}',
+    '.sw.on{background:linear-gradient(90deg,var(--a),var(--a2))}',
+    '.sw.on:after{transform:translateX(16px)}',
+    '.sw:focus-visible{outline:2px solid var(--a2);outline-offset:2px}',
+    '.run{border:0;border-radius:8px;padding:5px 12px;font-size:12px;font-weight:750;color:#fff;background:linear-gradient(90deg,var(--a),var(--a2));cursor:pointer;flex:none;box-shadow:0 4px 14px -6px var(--a)}',
+    '.run:active{transform:scale(.96)}',
+    '.empty{grid-column:1/-1;color:var(--muted);text-align:center;padding:50px 10px;line-height:1.6}',
+    /* detail pane */
+    '.detail-pane{overflow:auto;border-left:1px solid var(--line);background:rgba(255,255,255,.02);min-width:0}',
+    '.dp{padding:16px 16px 22px;display:grid;gap:14px}',
+    '.dp-hd{display:flex;align-items:flex-start;gap:10px}',
+    '.dp-hd h3{margin:0;font-size:16px;font-weight:750}',
+    '.dp-hd p{margin:4px 0 0;color:var(--muted);font-size:12.5px;line-height:1.45}',
+    '.sect{display:grid;gap:10px;padding:12px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}',
+    '.sect h4{margin:0;font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}',
+    '.row{display:flex;align-items:center;gap:10px;min-height:28px}',
+    '.row .lb{flex:1;min-width:0;color:#d9ddf0;font-size:12.5px;font-weight:550}',
+    '.row .lb small{display:block;color:var(--dim);font-weight:500;font-size:11px;margin-top:1px}',
+    '.col{display:grid;gap:6px}',
+    '.col .top2{display:flex;align-items:center;justify-content:space-between;color:#d9ddf0;font-size:12.5px;font-weight:550}',
+    '.val{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#fff;background:rgba(255,255,255,.07);border-radius:6px;padding:1px 7px}',
+    'input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:999px;background:linear-gradient(90deg,var(--a) 0,var(--a2) var(--p,50%),rgba(255,255,255,.1) var(--p,50%));outline:none;cursor:pointer}',
+    'input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--a) 35%,transparent),0 2px 6px rgba(0,0,0,.4)}',
+    'input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--a) 35%,transparent)}',
+    '.seg{display:flex;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:9px;padding:2px;gap:2px;flex-wrap:wrap}',
+    '.seg button{flex:1;border:0;background:none;color:var(--muted);font-size:11.5px;font-weight:700;padding:5px 8px;border-radius:7px;cursor:pointer;white-space:nowrap}',
+    '.seg button.on{background:linear-gradient(90deg,var(--a),color-mix(in srgb,var(--a2) 60%,var(--a)));color:#fff}',
+    '.inp,select.inp{width:150px;background:rgba(0,0,0,.25);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px;outline:none}',
+    '.inp:focus{border-color:var(--a)}',
+    '.color{display:flex;align-items:center;gap:8px}',
+    '.color input{width:34px;height:26px;border:1px solid var(--line);border-radius:8px;background:none;padding:2px;cursor:pointer}',
+    '.color code{font-size:11px;color:var(--muted)}',
+    '.keybtn{min-width:86px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:ui-monospace,Consolas,monospace}',
+    '.keybtn.listen{border-color:var(--a2);color:var(--a2);box-shadow:0 0 0 3px color-mix(in srgb,var(--a2) 25%,transparent)}',
+    '.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:9px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}',
+    '.btn:hover{border-color:rgba(255,255,255,.2)}',
+    '.btn.pri{border:0;background:linear-gradient(90deg,var(--a),var(--a2));color:#fff}',
+    '.btn.bad{color:#ffb4b4}',
+    '.btns{display:flex;gap:8px;flex-wrap:wrap}',
+    '.hint{color:var(--dim);font-size:11.5px;line-height:1.5}',
+    /* settings page */
+    '.page{overflow:auto;padding:4px 18px 22px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-content:start}',
+    'textarea.inp{width:100%;height:70px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:11px}',
+    /* hud editor bar + toasts + fab */
+    '.editbar{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483645;display:none;align-items:center;gap:12px;padding:8px 10px 8px 16px;border-radius:12px;background:var(--bg);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.5);color:var(--text);font-weight:650}',
+    '.editbar.show{display:flex}',
+    '.toasts{position:fixed;z-index:2147483646;display:flex;flex-direction:column;gap:8px;pointer-events:none;width:270px}',
+    '.toasts.bottom-right{right:16px;bottom:16px}',
+    '.toasts.top-right{right:16px;top:16px;flex-direction:column-reverse}',
+    '.toasts.bottom-left{left:16px;bottom:16px}',
+    '.toasts.top-left{left:16px;top:16px;flex-direction:column-reverse}',
+    '.toast{position:relative;overflow:hidden;display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.45);animation:tin .28s cubic-bezier(.2,.8,.2,1)}',
+    '.root.blur .toast{backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}',
+    '.toast .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--dim)}',
+    '.toast.on .dot{background:#3ee08f;box-shadow:0 0 10px #3ee08f}',
+    '.toast.off .dot{background:#ff6b6b;box-shadow:0 0 10px #ff6b6b}',
+    '.toast.info .dot{background:var(--a2);box-shadow:0 0 10px var(--a2)}',
+    '.toast.error .dot{background:#ff6b6b}',
+    '.toast b{display:block;font-size:12.5px}',
+    '.toast span{display:block;color:var(--muted);font-size:11.5px;margin-top:1px}',
+    '.toast i{position:absolute;left:0;bottom:0;height:2px;background:linear-gradient(90deg,var(--a),var(--a2));animation:tbar 2.4s linear forwards}',
+    '.toast.out{animation:tout .25s ease forwards}',
+    '@keyframes tin{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}',
+    '@keyframes tout{to{opacity:0;transform:translateX(30px)}}',
+    '@keyframes tbar{from{width:100%}to{width:0}}',
+    '.fab{position:fixed;right:14px;bottom:14px;z-index:2147483630;display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:999px;padding:7px 13px 7px 9px;font-size:12px;font-weight:750;cursor:pointer;opacity:.55;transition:opacity .15s}',
     '.fab:hover{opacity:1}',
-    '.fab.hidden{display:none}',
-    '.panel{position:fixed;z-index:2147483647;width:340px;max-height:min(560px,calc(100vh - 24px));display:flex;flex-direction:column;background:#11151c;color:#e9eef5;border:1px solid #2f3a4a;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.5);font-size:13px;overflow:hidden}',
-    '.panel[hidden]{display:none}',
-    '.head{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#18202b;cursor:move;user-select:none;border-bottom:1px solid #2f3a4a}',
-    '.title{font-weight:700;font-size:14px;flex:1}',
-    '.sub{color:#8b98a9;font-size:11px;font-weight:500}',
-    '.x{background:none;border:0;color:#8b98a9;font-size:18px;cursor:pointer;line-height:1;padding:2px 6px;border-radius:6px}',
-    '.x:hover{background:#243040;color:#fff}',
-    '.search{margin:10px 12px 6px;padding:7px 10px;border-radius:8px;border:1px solid #2f3a4a;background:#0b0e13;color:#e9eef5;font-size:13px;outline:none}',
-    '.search:focus{border-color:#4a90e2}',
-    '.list{overflow:auto;padding:4px 8px 8px;flex:1}',
-    '.empty{color:#8b98a9;padding:16px 8px;text-align:center;line-height:1.5}',
-    '.mod{border:1px solid #222b38;border-radius:10px;margin:6px 4px;background:#151b24}',
-    '.row{display:flex;align-items:center;gap:10px;padding:9px 10px}',
-    '.info{flex:1;min-width:0;cursor:pointer}',
-    '.name{font-weight:600}',
-    '.desc{color:#8b98a9;font-size:12px;margin-top:2px;line-height:1.35}',
-    '.err{color:#ff8a80;font-size:12px;margin-top:3px}',
-    '.switch{position:relative;width:38px;height:22px;flex:none}',
-    '.switch input{opacity:0;width:0;height:0;position:absolute}',
-    '.track{position:absolute;inset:0;background:#2a3442;border-radius:999px;cursor:pointer;transition:background .15s}',
-    '.track:after{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .15s}',
-    '.switch input:checked + .track{background:#3fb950}',
-    '.switch input:checked + .track:after{transform:translateX(16px)}',
-    '.switch input:focus-visible + .track{outline:2px solid #4a90e2;outline-offset:2px}',
-    '.settings{border-top:1px solid #222b38;padding:8px 10px 10px;display:grid;gap:8px}',
-    '.settings[hidden]{display:none}',
-    '.field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px}',
-    '.field label{color:#c4cdd8}',
-    '.field input[type=text],.field input[type=number],.field select{width:130px;padding:5px 7px;border-radius:6px;border:1px solid #2f3a4a;background:#0b0e13;color:#e9eef5;font-size:12px}',
-    '.field input[type=range]{width:130px}',
-    '.field input[type=color]{width:44px;height:26px;border:0;background:none;padding:0}',
-    '.keybtn{width:130px;padding:5px 7px;border-radius:6px;border:1px solid #2f3a4a;background:#0b0e13;color:#e9eef5;font-size:12px;cursor:pointer}',
-    '.keybtn.listening{border-color:#4a90e2;color:#7cb8ff}',
-    '.small{background:none;border:1px solid #2f3a4a;color:#c4cdd8;border-radius:6px;padding:4px 8px;font-size:11px;cursor:pointer;justify-self:start}',
-    '.small:hover{background:#1e2733}',
-    '.foot{border-top:1px solid #2f3a4a;padding:10px 12px;display:grid;gap:6px;background:#141a22}',
-    '.addrow{display:flex;gap:6px}',
-    '.addrow input{flex:1;padding:6px 8px;border-radius:6px;border:1px solid #2f3a4a;background:#0b0e13;color:#e9eef5;font-size:12px;min-width:0}',
-    '.btn{background:#2563eb;border:0;color:#fff;border-radius:6px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer}',
-    '.btn:hover{background:#1d4ed8}',
-    '.msg{font-size:11px;color:#8b98a9;min-height:14px}',
-    '.msg.bad{color:#ff8a80}',
-    '.extra{display:flex;align-items:center;gap:6px;font-size:11px;color:#8b98a9}',
-    '.extra span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.hint{font-size:11px;color:#6b7788}',
-    'kbd{background:#222b38;border-radius:4px;padding:0 5px;font-size:11px}'
-  ].join('');
+    '.fab .k{color:var(--dim);font-weight:600}',
+    '.root.open .fab,.root.hidefab .fab{display:none}'
+  ].join('\n');
 
-  function el(tag, attrs, children) {
+  // ---------------------------------------------------------------------------
+  // DOM helpers
+  // ---------------------------------------------------------------------------
+  function h(tag, attrs, kids) {
     var e = document.createElement(tag);
-    Object.keys(attrs || {}).forEach(function (k) {
-      if (k === 'class') e.className = attrs[k];
-      else if (k === 'text') e.textContent = attrs[k];
-      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
-      else if (attrs[k] !== undefined && attrs[k] !== null && attrs[k] !== false) e.setAttribute(k, attrs[k]);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v === undefined || v === null || v === false) return;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k === 'html') e.innerHTML = v;
+      else if (k === 'style') e.style.cssText = v;
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? '' : v);
     });
-    (children || []).forEach(function (c) { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    (kids || []).forEach(function (c) { if (c !== null && c !== undefined && c !== false) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
     return e;
   }
 
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
+  var host, root, win, gridEl, bodyEl, detailEl, titleEl, subEl, searchInput, navEls = {}, toastsEl, editbar, fab, siteStyle;
+  var state = {
+    open: false,
+    page: store.menu.page || 'Movement', // a category, "Settings", or "All"
+    selected: null,
+    query: '',
+    enabledOnly: false
+  };
+
   function build() {
-    var host = el('div', { id: 'ovo-mod-menu-host' });
-    var root = host.attachShadow({ mode: 'open' });
-    root.appendChild(el('style', { text: CSS }));
+    host = h('div', { id: 'ovo-client-host', 'data-ovo-ui': '' });
+    var shadow = host.attachShadow({ mode: 'open' });
+    shadow.appendChild(h('style', { text: CSS }));
+    root = h('div', { class: 'root' });
+    shadow.appendChild(root);
 
-    var fab = el('button', { class: 'fab', title: 'Open mod menu (` key)', text: '⚙ Mods' });
-    var panel = el('div', { class: 'panel', hidden: true, role: 'dialog', 'aria-label': 'OvO mod menu' });
+    var backdrop = h('div', { class: 'backdrop', onclick: function () { setOpen(false); } });
 
-    var head = el('div', { class: 'head' }, [
-      el('div', { class: 'title' }, ['OvO Mods ', el('span', { class: 'sub', text: 'v' + M.version + (M.game.version ? ' · OvO ' + M.game.version : '') })]),
-      el('button', { class: 'x', title: 'Close', text: '×', onclick: function () { setOpen(false); } })
+    // sidebar
+    var side = h('div', { class: 'side' });
+    side.appendChild(h('div', { class: 'brand' }, [
+      h('div', { class: 'logo', text: 'OvO' }),
+      h('div', null, [h('b', { text: 'OvO Client' }), h('small', { text: 'Mod Loader ' + M.version })])
+    ]));
+    side.appendChild(h('div', { class: 'navlbl', text: 'Modules' }));
+    ['All'].concat(CATEGORIES).forEach(function (c) {
+      var b = h('button', { class: 'nav', onclick: function () { go(c); } });
+      b.innerHTML = icon(c === 'All' ? 'Bolt' : c) + '<span>' + c + '</span><span class="cnt"></span>';
+      navEls[c] = b;
+      side.appendChild(b);
+    });
+    side.appendChild(h('div', { class: 'grow' }));
+    side.appendChild(h('div', { class: 'navlbl', text: 'Client' }));
+    var hudBtn = h('button', { class: 'nav', onclick: function () { startHudEdit(); } });
+    hudBtn.innerHTML = icon('HUDEdit') + '<span>Edit HUD layout</span>';
+    side.appendChild(hudBtn);
+    var setBtn = h('button', { class: 'nav', onclick: function () { go('Settings'); } });
+    setBtn.innerHTML = icon('Settings') + '<span>Client Settings</span>';
+    navEls.Settings = setBtn;
+    side.appendChild(setBtn);
+    side.appendChild(h('div', { class: 'foot', html: 'Press <b>' + keyName(cfg('menuKey')) + '</b> to open/close.<br>Not affiliated with Dedra Games.' }));
+
+    // main
+    var main = h('div', { class: 'main' });
+    titleEl = h('h2');
+    subEl = h('span', { class: 'sub' });
+    var searchWrap = h('label', { class: 'search' });
+    searchWrap.innerHTML = icon('Search', 16);
+    searchInput = h('input', { type: 'text', placeholder: 'Search modules…  (Ctrl+F)', oninput: function () { state.query = searchInput.value.trim().toLowerCase(); if (state.query && state.page === 'Settings') state.page = 'All'; render(); } });
+    searchWrap.appendChild(searchInput);
+    var enChip = h('button', { class: 'chip', text: 'Enabled', title: 'Only show enabled modules', onclick: function () { state.enabledOnly = !state.enabledOnly; enChip.classList.toggle('on', state.enabledOnly); render(); } });
+    var layoutChip = h('button', { class: 'chip', text: cfg('cardStyle') === 'list' ? 'List' : 'Grid', title: 'Switch between grid and list', onclick: function () { setCfg('cardStyle', cfg('cardStyle') === 'list' ? 'grid' : 'list'); layoutChip.textContent = cfg('cardStyle') === 'list' ? 'List' : 'Grid'; render(); } });
+    var closeBtn = h('button', { class: 'iconbtn', title: 'Close', onclick: function () { setOpen(false); } });
+    closeBtn.innerHTML = icon('Close', 16);
+    main.appendChild(h('div', { class: 'top' }, [h('div', null, [titleEl, subEl]), searchWrap, enChip, layoutChip, closeBtn]));
+    bodyEl = h('div', { class: 'body' });
+    gridEl = h('div', { class: 'grid' });
+    detailEl = h('div', { class: 'detail-pane' });
+    bodyEl.appendChild(gridEl);
+    bodyEl.appendChild(detailEl);
+    main.appendChild(bodyEl);
+
+    win = h('div', { class: 'win', role: 'dialog', 'aria-label': 'OvO Client' }, [side, main]);
+
+    toastsEl = h('div', { class: 'toasts' });
+    editbar = h('div', { class: 'editbar' }, [
+      h('span', { text: 'Drag HUD elements to move them' }),
+      h('button', { class: 'btn', text: 'Reset positions', onclick: function () { store.hud = {}; M._save(); reloadHud(); } }),
+      h('button', { class: 'btn pri', text: 'Done', onclick: stopHudEdit })
     ]);
-    var search = el('input', { class: 'search', type: 'text', placeholder: 'Search mods…' });
-    var listEl = el('div', { class: 'list' });
+    fab = h('button', { class: 'fab', onclick: function () { setOpen(true); } });
+    fab.innerHTML = '<span class="logo" style="width:20px;height:20px;border-radius:6px;font-size:8px">OvO</span>Client <span class="k">' + keyName(cfg('menuKey')) + '</span>';
 
-    var urlInput = el('input', { type: 'text', placeholder: 'Mod URL (https://…/my-mod.js)' });
-    var msg = el('div', { class: 'msg' });
-    var extraEl = el('div');
-    var foot = el('div', { class: 'foot' }, [
-      el('div', { class: 'addrow' }, [urlInput, el('button', { class: 'btn', text: 'Add', onclick: addByUrl })]),
-      msg,
-      extraEl,
-      el('div', { class: 'hint' }, ['Press ', el('kbd', { text: '`' }), ' to open or close this menu.'])
-    ]);
-
-    panel.appendChild(head);
-    panel.appendChild(search);
-    panel.appendChild(listEl);
-    panel.appendChild(foot);
+    root.appendChild(backdrop);
+    root.appendChild(win);
+    root.appendChild(toastsEl);
+    root.appendChild(editbar);
     root.appendChild(fab);
-    root.appendChild(panel);
 
-    // --- position + dragging (remembered) -----------------------------------
-    var pos = store.menu.pos || { x: 16, y: 16 };
-    function applyPos() {
-      var maxX = Math.max(0, global.innerWidth - 340 - 8);
-      var maxY = Math.max(0, global.innerHeight - 120);
-      pos.x = Math.min(Math.max(8, pos.x), maxX);
-      pos.y = Math.min(Math.max(8, pos.y), maxY);
-      panel.style.left = pos.x + 'px';
-      panel.style.top = pos.y + 'px';
-    }
-    applyPos();
-    global.addEventListener('resize', applyPos);
-    var drag = null;
-    head.addEventListener('pointerdown', function (e) {
-      if (e.target.closest('button')) return;
-      drag = { dx: e.clientX - pos.x, dy: e.clientY - pos.y };
-      head.setPointerCapture(e.pointerId);
+    // Keep keys typed in the GUI away from the game.
+    ['keydown', 'keyup', 'keypress'].forEach(function (t) {
+      win.addEventListener(t, function (e) { e.stopPropagation(); });
     });
-    head.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      pos.x = e.clientX - drag.dx; pos.y = e.clientY - drag.dy; applyPos();
-    });
-    head.addEventListener('pointerup', function () {
-      if (!drag) return;
-      drag = null; store.menu.pos = pos; M._save();
-    });
-
-    // --- open / close --------------------------------------------------------
-    function setOpen(open) {
-      panel.hidden = !open;
-      fab.classList.toggle('hidden', open);
-      if (open) { render(); setTimeout(function () { search.focus(); }, 0); }
-      else if (root.activeElement) root.activeElement.blur();
-    }
-    fab.addEventListener('click', function () { setOpen(true); });
-
-    var listeningKeyBtn = null;
-    global.addEventListener('keydown', function (e) {
-      if (listeningKeyBtn) return;
-      if (e.code === HOTKEY && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault(); e.stopPropagation();
-        setOpen(panel.hidden);
-      } else if (e.code === 'Escape' && !panel.hidden) {
-        setOpen(false);
-      }
-    }, true);
-
-    // Keep keys typed into the menu from reaching the game.
-    ['keydown', 'keyup', 'keypress'].forEach(function (type) {
-      panel.addEventListener(type, function (e) {
-        if (e.code === HOTKEY && type === 'keydown') return;
-        e.stopPropagation();
-      });
-    });
-
-    search.addEventListener('input', render);
-
-    // --- rendering -------------------------------------------------------------
-    var expanded = {};
-
-    function settingField(mod, s) {
-      var value = M.getSetting(mod.id, s.key);
-      var input;
-      var set = function (v) { M.setSetting(mod.id, s.key, v); };
-      switch (s.type) {
-        case 'toggle':
-          input = el('label', { class: 'switch' }, [
-            el('input', { type: 'checkbox', checked: value ? 'checked' : null, onchange: function (e) { set(e.target.checked); } }),
-            el('span', { class: 'track' })
-          ]);
-          break;
-        case 'slider':
-          input = el('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: value, title: String(value),
-            oninput: function (e) { e.target.title = e.target.value; set(e.target.value); } });
-          break;
-        case 'number':
-          input = el('input', { type: 'number', min: s.min, max: s.max, step: s.step || 'any', value: value,
-            onchange: function (e) { set(e.target.value); e.target.value = M.getSetting(mod.id, s.key); } });
-          break;
-        case 'select':
-          input = el('select', { onchange: function (e) { set(e.target.value); } },
-            s.options.map(function (o) {
-              var ov = typeof o === 'object' ? o.value : o;
-              var ol = typeof o === 'object' ? o.label : o;
-              return el('option', { value: ov, selected: String(ov) === String(value) ? 'selected' : null, text: ol });
-            }));
-          break;
-        case 'color':
-          input = el('input', { type: 'color', value: value || '#ffffff', oninput: function (e) { set(e.target.value); } });
-          break;
-        case 'key':
-          input = el('button', { class: 'keybtn', text: value || 'None', onclick: function (e) {
-            var btn = e.currentTarget;
-            btn.textContent = 'Press a key…'; btn.classList.add('listening');
-            listeningKeyBtn = btn;
-            var handler = function (ev) {
-              ev.preventDefault(); ev.stopPropagation();
-              global.removeEventListener('keydown', handler, true);
-              listeningKeyBtn = null;
-              var code = ev.code === 'Escape' ? (value || '') : ev.code;
-              set(code); btn.textContent = code || 'None'; btn.classList.remove('listening');
-            };
-            global.addEventListener('keydown', handler, true);
-          } });
-          break;
-        default:
-          input = el('input', { type: 'text', value: value == null ? '' : value, onchange: function (e) { set(e.target.value); } });
-      }
-      return el('div', { class: 'field', title: s.description }, [el('label', { text: s.label }), input]);
-    }
-
-    function render() {
-      if (panel.hidden) return;
-      var q = search.value.trim().toLowerCase();
-      var all = M.list();
-      var shown = all.filter(function (m) {
-        return !q || (m.name + ' ' + m.description + ' ' + m.author).toLowerCase().indexOf(q) !== -1;
-      });
-      listEl.textContent = '';
-      if (!all.length) {
-        listEl.appendChild(el('div', { class: 'empty' }, ['No mods loaded yet.', el('br'), 'Add one by URL below, or put mod files in the ', el('kbd', { text: 'mods/' }), ' folder.']));
-      } else if (!shown.length) {
-        listEl.appendChild(el('div', { class: 'empty', text: 'No mods match "' + q + '".' }));
-      }
-      shown.forEach(function (mod) {
-        var keys = Object.keys(mod.settings);
-        var toggle = el('label', { class: 'switch', title: mod.enabled ? 'Turn off' : 'Turn on' }, [
-          el('input', { type: 'checkbox', 'aria-label': 'Enable ' + mod.name, checked: mod.enabled ? 'checked' : null,
-            onchange: function (e) { if (e.target.checked) M.enable(mod.id); else M.disable(mod.id); } }),
-          el('span', { class: 'track' })
-        ]);
-        var info = el('div', { class: 'info', onclick: function () { expanded[mod.id] = !expanded[mod.id]; render(); } }, [
-          el('div', { class: 'name', text: mod.name + (mod.version ? '  ' : '') }, mod.version ? [el('span', { class: 'sub', text: 'v' + mod.version })] : []),
-          mod.description ? el('div', { class: 'desc', text: mod.description }) : null,
-          mod.error ? el('div', { class: 'err', text: '⚠ ' + mod.error }) : null,
-          keys.length ? el('div', { class: 'desc', text: (expanded[mod.id] ? '▾ ' : '▸ ') + keys.length + ' setting' + (keys.length > 1 ? 's' : '') }) : null
-        ]);
-        var box = el('div', { class: 'mod' }, [el('div', { class: 'row' }, [info, toggle])]);
-        if (keys.length) {
-          var settings = el('div', { class: 'settings', hidden: expanded[mod.id] ? null : true },
-            keys.map(function (k) { return settingField(mod, mod.settings[k]); }));
-          settings.appendChild(el('button', { class: 'small', text: 'Reset to defaults', onclick: function () { M.resetSettings(mod.id); render(); } }));
-          box.appendChild(settings);
-        }
-        listEl.appendChild(box);
-      });
-
-      extraEl.textContent = '';
-      M.extraMods.forEach(function (url) {
-        extraEl.appendChild(el('div', { class: 'extra' }, [
-          el('span', { text: url, title: url }),
-          el('button', { class: 'small', text: 'Remove', title: 'Stop loading this mod (takes effect after reload)',
-            onclick: function () { M.forgetModUrl(url); setMsg('Removed. Reload the game to unload it.'); render(); } })
-        ]));
-      });
-    }
-
-    function setMsg(text, bad) { msg.textContent = text; msg.className = 'msg' + (bad ? ' bad' : ''); }
-
-    function addByUrl() {
-      var url = urlInput.value.trim();
-      if (!url) return;
-      if (!/^(https?:)?\/\//i.test(url) && !/^[\w./-]+\.js$/i.test(url)) { setMsg('That does not look like a .js link.', true); return; }
-      if (M.extraMods.indexOf(url) !== -1) { setMsg('That mod is already added.', true); return; }
-      setMsg('Loading…');
-      M.loadModFromUrl(url, { remember: true }).then(function () {
-        urlInput.value = ''; setMsg('Added! It will load every time.'); render();
-      }, function (err) { setMsg(err.message, true); });
-    }
-    urlInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') addByUrl(); });
-
-    M.on('modRegistered', render);
-    M.on('modChanged', render);
 
     (document.body || document.documentElement).appendChild(host);
-    M.menu = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render };
+    applyTheme();
+    go(state.page, true);
   }
+
+  function applyTheme() {
+    if (!root) return;
+    root.style.setProperty('--a', cfg('accent'));
+    root.style.setProperty('--a2', cfg('accent2'));
+    root.style.setProperty('--scale', cfg('guiScale'));
+    root.style.setProperty('--dimv', cfg('dim'));
+    root.classList.toggle('blur', !!cfg('blur'));
+    root.classList.toggle('noanim', !cfg('animations'));
+    toastsEl.className = 'toasts ' + cfg('toastPos');
+    var hud = M.hudLayer();
+    hud.style.setProperty('--ovo-accent', cfg('accent'));
+    hud.style.setProperty('--ovo-accent2', cfg('accent2'));
+    hud.style.setProperty('--ovo-hud-scale', cfg('hudScale'));
+    hud.style.setProperty('--ovo-hud-bg', 'rgba(12,14,22,' + cfg('hudOpacity') + ')');
+    hud.style.setProperty('--ovo-hud-radius', cfg('hudRadius') + 'px');
+    if (fab) fab.querySelector('.k').textContent = keyName(cfg('menuKey'));
+    var foot = root.querySelector('.foot b');
+    if (foot) foot.textContent = keyName(cfg('menuKey'));
+    // Hide the host site's own mod menu (OvO Mod Hub etc.).
+    if (!siteStyle) { siteStyle = document.createElement('style'); siteStyle.setAttribute('data-ovo-ui', ''); (document.head || document.documentElement).appendChild(siteStyle); }
+    siteStyle.textContent = cfg('hideSiteMenu')
+      ? '#menu-button,#cheat-indicator,#banner-container,#modloader-menu,#modloader-container,.modloader-menu{display:none!important}'
+      : '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Open / close / navigation
+  // ---------------------------------------------------------------------------
+  function setOpen(open) {
+    state.open = open;
+    root.classList.toggle('open', open);
+    M.pauseKeybinds(open);
+    if (open) { render(); setTimeout(function () { if (!state.selected) searchInput.focus(); }, 60); }
+    else if (host.shadowRoot.activeElement) host.shadowRoot.activeElement.blur();
+  }
+
+  function go(page, silent) {
+    state.page = page;
+    store.menu.page = page; M._save();
+    if (page !== 'Settings' && state.selected) {
+      var sel = M.get(state.selected);
+      if (!sel || (page !== 'All' && sel.category !== page)) state.selected = null;
+    }
+    if (page === 'Settings') state.selected = null;
+    if (!silent) { searchInput.value = ''; state.query = ''; }
+    Object.keys(navEls).forEach(function (k) { navEls[k].classList.toggle('on', k === page); });
+    render();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering
+  // ---------------------------------------------------------------------------
+  function modsFor(page) {
+    var all = M.list();
+    return all.filter(function (m) {
+      if (page !== 'All' && page !== 'Settings' && m.category !== page) return false;
+      if (state.enabledOnly && !m.enabled) return false;
+      if (state.query) {
+        var hay = (m.name + ' ' + m.description + ' ' + m.category).toLowerCase();
+        return hay.indexOf(state.query) !== -1;
+      }
+      return true;
+    });
+  }
+
+  function updateCounts() {
+    var all = M.list();
+    ['All'].concat(CATEGORIES).forEach(function (c) {
+      var list = c === 'All' ? all : all.filter(function (m) { return m.category === c; });
+      var on = list.filter(function (m) { return m.enabled; }).length;
+      var el = navEls[c] && navEls[c].querySelector('.cnt');
+      if (el) el.textContent = on ? on + '/' + list.length : String(list.length);
+    });
+  }
+
+  function render() {
+    if (!root) return;
+    updateCounts();
+    if (!state.open) return;
+    if (state.page === 'Settings') return renderSettings();
+    titleEl.textContent = state.query ? 'Search' : state.page;
+    var list = modsFor(state.query ? 'All' : state.page);
+    subEl.textContent = '  ' + list.length + ' module' + (list.length === 1 ? '' : 's');
+    gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
+    bodyEl.firstChild !== gridEl && bodyEl.replaceChild(gridEl, bodyEl.firstChild);
+    gridEl.textContent = '';
+    if (!list.length) {
+      gridEl.appendChild(h('div', { class: 'empty', html: state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : (state.enabledOnly ? 'Nothing enabled here yet.' : 'No modules in this category.') }));
+    }
+    list.forEach(function (m) { gridEl.appendChild(card(m)); });
+    renderDetail();
+  }
+
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function card(m) {
+    var c = h('div', { class: 'card' + (m.enabled ? ' en' : '') + (state.selected === m.id ? ' sel' : ''), tabindex: '0', 'data-id': m.id });
+    var control;
+    if (m.kind === 'action') {
+      control = h('button', { class: 'run', text: 'Run', onclick: function (e) { e.stopPropagation(); M.run(m.id); } });
+    } else {
+      control = h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', 'aria-label': 'Toggle ' + m.name,
+        onclick: function (e) { e.stopPropagation(); M.toggle(m.id); } });
+    }
+    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), control]));
+    c.appendChild(h('div', { class: 'ds', text: m.description }));
+    var ft = h('div', { class: 'ft' });
+    if (m.keybind) ft.appendChild(h('span', { class: 'kbd', text: keyName(m.keybind) + (m.bindMode === 'hold' ? ' (hold)' : '') }));
+    if (m.kind === 'action') ft.appendChild(h('span', { class: 'tag act', text: 'Action' }));
+    var nset = Object.keys(m.settings).length;
+    if (nset) ft.appendChild(h('span', { class: 'tag', text: nset + ' setting' + (nset > 1 ? 's' : '') }));
+    if (state.page === 'All' || state.query) ft.appendChild(h('span', { class: 'tag', style: 'margin-left:auto', text: m.category }));
+    c.appendChild(ft);
+    if (m.error) c.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
+    c.addEventListener('click', function () { select(m.id); });
+    c.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') select(m.id);
+      if (e.key === ' ') { e.preventDefault(); M.toggle(m.id); }
+    });
+    return c;
+  }
+
+  function select(id) {
+    state.selected = state.selected === id ? null : id;
+    render();
+  }
+
+  function renderDetail() {
+    detailEl.textContent = '';
+    var m = state.selected && M.get(state.selected);
+    bodyEl.classList.toggle('detail', !!m);
+    if (!m) return;
+    var dp = h('div', { class: 'dp' });
+    var ctrl = m.kind === 'action'
+      ? h('button', { class: 'run', text: 'Run', onclick: function () { M.run(m.id); } })
+      : h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', onclick: function () { M.toggle(m.id); } });
+    var closeX = h('button', { class: 'iconbtn', title: 'Close panel', style: 'width:28px;height:28px', onclick: function () { state.selected = null; render(); } });
+    closeX.innerHTML = icon('Close', 14);
+    dp.appendChild(h('div', { class: 'dp-hd' }, [
+      h('div', { style: 'flex:1;min-width:0' }, [h('h3', { text: m.name }), h('p', { text: m.description })]),
+      ctrl, closeX
+    ]));
+    if (m.error) dp.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
+
+    // keybind section
+    var kb = h('div', { class: 'sect' }, [h('h4', { text: 'Keybind' })]);
+    kb.appendChild(h('div', { class: 'row' }, [
+      h('div', { class: 'lb', html: m.kind === 'action' ? 'Run with key' : 'Toggle with key<small>Backspace clears · Esc cancels</small>' }),
+      keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); })
+    ]));
+    if (m.kind === 'toggle') {
+      kb.appendChild(h('div', { class: 'row' }, [
+        h('div', { class: 'lb', html: 'Bind mode<small>Hold = on only while the key is held</small>' }),
+        seg(['toggle', 'hold'], m.bindMode, function (v) { M.setBindMode(m.id, v); }, { toggle: 'Toggle', hold: 'Hold' })
+      ]));
+    }
+    dp.appendChild(kb);
+
+    // settings, grouped
+    var keys = Object.keys(m.settings);
+    if (keys.length) {
+      var groups = {};
+      var orderG = [];
+      keys.forEach(function (k) {
+        var g = m.settings[k].group || 'Settings';
+        if (!groups[g]) { groups[g] = []; orderG.push(g); }
+        groups[g].push(m.settings[k]);
+      });
+      orderG.forEach(function (g) {
+        var sect = h('div', { class: 'sect' }, [h('h4', { text: g })]);
+        groups[g].forEach(function (s) {
+          if (s.showIf && !M.getSetting(m.id, s.showIf)) return;
+          sect.appendChild(settingRow(m, s));
+        });
+        dp.appendChild(sect);
+      });
+      dp.appendChild(h('div', { class: 'btns' }, [
+        h('button', { class: 'btn', text: 'Reset settings', onclick: function () { M.resetSettings(m.id); render(); } })
+      ]));
+    }
+    detailEl.appendChild(dp);
+  }
+
+  function seg(values, current, onPick, labels) {
+    var wrap = h('div', { class: 'seg' });
+    values.forEach(function (v) {
+      var val = typeof v === 'object' ? v.value : v;
+      var lab = typeof v === 'object' ? v.label : (labels && labels[v]) || v;
+      wrap.appendChild(h('button', { class: String(val) === String(current) ? 'on' : '', text: lab, onclick: function () { onPick(val); } }));
+    });
+    return wrap;
+  }
+
+  var listening = null;
+  function keyButton(code, onSet) {
+    var b = h('button', { class: 'keybtn', text: keyName(code) });
+    b.addEventListener('click', function () {
+      if (listening) return;
+      listening = b;
+      b.classList.add('listen');
+      b.textContent = 'Press a key…';
+      M.pauseKeybinds(true);
+      var handler = function (e) {
+        e.preventDefault(); e.stopPropagation();
+        global.removeEventListener('keydown', handler, true);
+        listening = null;
+        b.classList.remove('listen');
+        if (e.code === 'Escape') { b.textContent = keyName(code); return; }
+        var next = (e.code === 'Backspace' || e.code === 'Delete') ? '' : e.code;
+        if (next === cfg('menuKey') && onSet !== setMenuKey) { M.notify('Keybind', 'That key opens the menu. Pick another.', 'error'); b.textContent = keyName(code); return; }
+        code = next;
+        b.textContent = keyName(code);
+        onSet(code);
+      };
+      global.addEventListener('keydown', handler, true);
+    });
+    return b;
+  }
+
+  function settingRow(m, s) {
+    var v = M.getSetting(m.id, s.key);
+    var set = function (val) { M.setSetting(m.id, s.key, val); };
+    var lb = h('div', { class: 'lb', text: s.label });
+    if (s.description) lb.appendChild(h('small', { text: s.description }));
+    switch (s.type) {
+      case 'toggle':
+        return h('div', { class: 'row' }, [lb, h('button', { class: 'sw' + (v ? ' on' : ''), role: 'switch', 'aria-checked': v ? 'true' : 'false', onclick: function () { set(!v); render(); } })]);
+      case 'slider':
+      case 'number': {
+        if (s.type === 'number' && (typeof s.min !== 'number' || typeof s.max !== 'number')) {
+          return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'number', value: v, step: s.step || 'any', onchange: function (e) { set(e.target.value); } })]);
+        }
+        var valEl = h('span', { class: 'val', text: fmt(v, s) });
+        var r = h('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: v });
+        var pct = function (x) { r.style.setProperty('--p', ((x - s.min) / (s.max - s.min) * 100) + '%'); };
+        pct(v);
+        r.addEventListener('input', function () { pct(Number(r.value)); valEl.textContent = fmt(Number(r.value), s); set(r.value); });
+        var top = h('div', { class: 'top2' }, [h('span', { text: s.label }), valEl]);
+        var col = h('div', { class: 'col' }, [top, r]);
+        if (s.description) col.appendChild(h('div', { class: 'hint', text: s.description }));
+        return col;
+      }
+      case 'select': {
+        var opts = s.options.map(function (o) { return typeof o === 'object' ? o : { value: o, label: o }; });
+        if (opts.length <= 4) {
+          var col2 = h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { text: s.label })]), seg(opts, v, function (val) { set(val); render(); })]);
+          if (s.description) col2.appendChild(h('div', { class: 'hint', text: s.description }));
+          return col2;
+        }
+        var sel = h('select', { class: 'inp', onchange: function (e) { set(e.target.value); } }, opts.map(function (o) {
+          return h('option', { value: o.value, selected: String(o.value) === String(v), text: o.label });
+        }));
+        return h('div', { class: 'row' }, [lb, sel]);
+      }
+      case 'color': {
+        var code = h('code', { text: v });
+        return h('div', { class: 'row' }, [lb, h('div', { class: 'color' }, [code, h('input', { type: 'color', value: v || '#ffffff', oninput: function (e) { code.textContent = e.target.value; set(e.target.value); } })])]);
+      }
+      case 'key':
+        return h('div', { class: 'row' }, [lb, keyButton(v, set)]);
+      case 'button':
+        return h('div', { class: 'row' }, [lb, h('button', { class: 'btn', text: s.default || 'Run', onclick: function () { M.clickSettingButton(m.id, s.key); render(); } })]);
+      default:
+        return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'text', value: v == null ? '' : v, onchange: function (e) { set(e.target.value); } })]);
+    }
+  }
+
+  function fmt(v, s) {
+    var n = Number(v);
+    var step = s.step || 1;
+    var dec = step < 1 ? Math.min(3, String(step).split('.')[1].length) : 0;
+    return n.toFixed(dec) + (s.unit || '');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Client settings page
+  // ---------------------------------------------------------------------------
+  function setMenuKey(code) { if (code) setCfg('menuKey', code); }
+
+  function renderSettings() {
+    titleEl.textContent = 'Client Settings';
+    subEl.textContent = '';
+    bodyEl.classList.remove('detail');
+    detailEl.textContent = '';
+    var page = h('div', { class: 'page' });
+
+    function cRow(label, desc, control) {
+      var lb = h('div', { class: 'lb', text: label });
+      if (desc) lb.appendChild(h('small', { text: desc }));
+      return h('div', { class: 'row' }, [lb, control]);
+    }
+    function cSw(k) { var on = !!cfg(k); return h('button', { class: 'sw' + (on ? ' on' : ''), onclick: function () { setCfg(k, !on); render(); } }); }
+    function cSlider(label, k, min, max, step, unit) {
+      var v = cfg(k);
+      var valEl = h('span', { class: 'val', text: Number(v).toFixed(step < 1 ? 2 : 0) + (unit || '') });
+      var r = h('input', { type: 'range', min: min, max: max, step: step, value: v });
+      var pct = function (x) { r.style.setProperty('--p', ((x - min) / (max - min) * 100) + '%'); };
+      pct(v);
+      r.addEventListener('input', function () { pct(Number(r.value)); valEl.textContent = Number(r.value).toFixed(step < 1 ? 2 : 0) + (unit || ''); setCfg(k, Number(r.value)); });
+      return h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { text: label }), valEl]), r]);
+    }
+    function cColor(label, k) {
+      return cRow(label, '', h('div', { class: 'color' }, [h('input', { type: 'color', value: cfg(k), oninput: function (e) { setCfg(k, e.target.value); } })]));
+    }
+
+    var presets = [['Violet', '#7c5cff', '#22d3ee'], ['Crimson', '#ff3d6e', '#ff9f43'], ['Emerald', '#10b981', '#a3e635'], ['Ocean', '#3b82f6', '#06b6d4'], ['Gold', '#f59e0b', '#fde047'], ['Mono', '#e5e7eb', '#9ca3af']];
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Theme' }),
+      cColor('Accent color', 'accent'),
+      cColor('Second accent', 'accent2'),
+      h('div', { class: 'btns' }, presets.map(function (p) {
+        return h('button', { class: 'btn', style: 'background:linear-gradient(90deg,' + p[1] + ',' + p[2] + ');border:0;color:#fff', text: p[0], onclick: function () { store.client.accent = p[1]; store.client.accent2 = p[2]; M._save(); applyTheme(); render(); } });
+      })),
+      cSlider('Menu size', 'guiScale', 0.75, 1.25, 0.05, '×'),
+      cSlider('Background dim', 'dim', 0, 0.85, 0.05),
+      cRow('Glass blur', 'Frosted-glass background', cSw('blur')),
+      cRow('Animations', '', cSw('animations'))
+    ]));
+
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Controls' }),
+      cRow('Menu key', 'Opens and closes this menu', keyButton(cfg('menuKey'), setMenuKey)),
+      cRow('Hide the site’s mod menu', 'Hides OvO Mod Hub’s own menu button', cSw('hideSiteMenu')),
+      cRow('Notifications', 'Pop-ups when modules turn on/off', cSw('toasts')),
+      h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { text: 'Notification position' })]),
+        seg(['top-left', 'top-right', 'bottom-left', 'bottom-right'], cfg('toastPos'), function (v) { setCfg('toastPos', v); render(); }, { 'top-left': '↖', 'top-right': '↗', 'bottom-left': '↙', 'bottom-right': '↘' })]),
+      h('div', { class: 'btns' }, [
+        h('button', { class: 'btn bad', text: 'Panic: turn everything off', onclick: function () { M.disableAll(); M.notify('Panic', 'All modules turned off', 'off'); render(); } })
+      ])
+    ]));
+
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'HUD' }),
+      cSlider('HUD size', 'hudScale', 0.6, 1.6, 0.05, '×'),
+      cSlider('HUD background', 'hudOpacity', 0, 1, 0.02),
+      cSlider('HUD corner radius', 'hudRadius', 0, 18, 1, 'px'),
+      h('div', { class: 'btns' }, [
+        h('button', { class: 'btn pri', text: 'Edit HUD layout', onclick: startHudEdit }),
+        h('button', { class: 'btn', text: 'Reset HUD positions', onclick: function () { store.hud = {}; M._save(); reloadHud(); M.notify('HUD', 'Positions reset', 'info'); } })
+      ])
+    ]));
+
+    var cfgBox = h('textarea', { class: 'inp', placeholder: 'Paste a config here to import it…' });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Config' }),
+      h('div', { class: 'hint', text: 'Copy your setup (modules, settings, keybinds, theme) to share it or move it to another browser.' }),
+      cfgBox,
+      h('div', { class: 'btns' }, [
+        h('button', { class: 'btn', text: 'Export', onclick: function () {
+          cfgBox.value = M.exportConfig();
+          cfgBox.select();
+          try { navigator.clipboard.writeText(cfgBox.value); M.notify('Config', 'Copied to clipboard', 'info'); } catch (e) { /* ignore */ }
+        } }),
+        h('button', { class: 'btn', text: 'Import', onclick: function () {
+          try { M.importConfig(cfgBox.value); applyTheme(); M.notify('Config', 'Imported', 'info'); render(); } catch (e) { M.notify('Config', e.message, 'error'); }
+        } }),
+        h('button', { class: 'btn bad', text: 'Reset everything', onclick: function () {
+          if (!global.confirm('Reset all modules, keybinds and theme to defaults?')) return;
+          M.resetAll(); applyTheme(); M.notify('Config', 'Everything reset', 'info'); render();
+        } })
+      ])
+    ]));
+
+    var urlInput = h('input', { class: 'inp', style: 'width:100%', placeholder: 'https://…/my-mod.js' });
+    var extra = h('div', { class: 'col' });
+    M.extraMods.forEach(function (u) {
+      extra.appendChild(h('div', { class: 'row' }, [h('div', { class: 'lb', style: 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: u, title: u }),
+        h('button', { class: 'btn', text: 'Remove', onclick: function () { M.forgetModUrl(u); M.notify('Mods', 'Removed. Reload to unload it.', 'info'); render(); } })]));
+    });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Add a mod from a link' }),
+      urlInput,
+      h('div', { class: 'btns' }, [h('button', { class: 'btn pri', text: 'Add mod', onclick: function () {
+        var u = urlInput.value.trim();
+        if (!/^https?:\/\/.+\.js(\?.*)?$/i.test(u)) { M.notify('Mods', 'That doesn’t look like a .js link', 'error'); return; }
+        M.loadModFromUrl(u, { remember: true }).then(function () { M.notify('Mods', 'Added', 'info'); render(); }, function (e) { M.notify('Mods', e.message, 'error'); });
+      } })]),
+      extra
+    ]));
+
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'About' }),
+      h('div', { class: 'hint', html: 'OvO Client · Mod Loader ' + M.version + ' · ' + M.list().length + ' modules<br>Game version: ' + escapeHtml(M.game.version || 'unknown') + '<br>Fan-made. Not affiliated with Dedra Games.' })
+    ]));
+
+    if (bodyEl.firstChild !== page) bodyEl.replaceChild(page, bodyEl.firstChild);
+  }
+
+  // ---------------------------------------------------------------------------
+  // HUD editor
+  // ---------------------------------------------------------------------------
+  function startHudEdit() {
+    setOpen(false);
+    M.hudLayer().classList.add('editing');
+    editbar.classList.add('show');
+    root.classList.add('hidefab');
+    var any = M.list().some(function (m) { return m.enabled && m.category === 'HUD'; });
+    if (!any) M.notify('HUD', 'Turn on some HUD modules first to see them here.', 'info');
+  }
+  function stopHudEdit() {
+    M.hudLayer().classList.remove('editing');
+    editbar.classList.remove('show');
+    root.classList.remove('hidefab');
+  }
+  function reloadHud() {
+    M.list().forEach(function (m) {
+      if (m.enabled && m.category === 'HUD') { M.disable(m.id, { silent: true }); M.enable(m.id, { silent: true }); }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toasts
+  // ---------------------------------------------------------------------------
+  function toast(title, text, kind) {
+    if (!cfg('toasts') || !toastsEl) return;
+    var t = h('div', { class: 'toast ' + (kind || 'info') }, [h('div', { class: 'dot' }), h('div', null, [h('b', { text: title }), text ? h('span', { text: text }) : null]), h('i')]);
+    toastsEl.appendChild(t);
+    while (toastsEl.children.length > 5) toastsEl.removeChild(toastsEl.firstChild);
+    setTimeout(function () { t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 260); }, 2400);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wiring
+  // ---------------------------------------------------------------------------
+  global.addEventListener('keydown', function (e) {
+    if (listening) return;
+    if (e.code === cfg('menuKey') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault(); e.stopPropagation();
+      if (M.hudLayer().classList.contains('editing')) stopHudEdit();
+      setOpen(!state.open);
+    } else if (e.code === 'Escape' && state.open) {
+      e.stopPropagation();
+      if (state.selected) { state.selected = null; render(); } else setOpen(false);
+    } else if (state.open && (e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+      e.preventDefault(); searchInput.focus(); searchInput.select();
+    }
+  }, true);
+
+  var renderQueued = false;
+  function queueRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    global.requestAnimationFrame(function () { renderQueued = false; render(); });
+  }
+  M.on('modRegistered', queueRender);
+  M.on('modChanged', queueRender);
+  M.on('keybindChanged', queueRender);
+  M.on('configLoaded', function () { applyTheme(); queueRender(); });
+  M.on('modToggled', function (m) { toast(m.name, m.enabled ? 'Enabled' : 'Disabled', m.enabled ? 'on' : 'off'); });
+  M.on('notify', function (n) { toast(n.title, n.text, n.kind); });
+
+  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go };
+  M.menu = M.client; // backward compatibility
 
   if (document.body) build();
   else document.addEventListener('DOMContentLoaded', build);
@@ -717,62 +1915,1389 @@
 
 })();
 
-// ----- mods/fps-counter.js -----
+// ----- mods/movement.js -----
 ;(function(){
-// Example mod: a small FPS counter in the corner of the screen.
-// Copy this file to start your own mod, then add it to mods/mods.json.
-OvOMods.register({
-  id: 'fps-counter',
-  name: 'FPS Counter',
-  description: 'Shows frames per second in a corner of the screen.',
-  author: 'OvO Mod Loader',
-  version: '1.0.0',
+// OvO Client - Movement modules
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Movement';
+  function beforeTick(ctx, fn) { ctx.onCleanup(O().onBeforeTick(fn)); }
+  function plat() { return O() && O().platform(); }
+  function dt() { var rt = O().rt(); return rt ? (rt.dt || 0) : 0; }
 
-  settings: {
-    corner: { type: 'select', label: 'Corner', default: 'top-right',
-      options: ['top-left', 'top-right', 'bottom-left', 'bottom-right'] },
-    color: { type: 'color', label: 'Text color', default: '#7cff8a' },
-    size: { type: 'slider', label: 'Text size', default: 14, min: 10, max: 32 }
-  },
+  M.register({
+    id: 'speed', name: 'Speed', category: CAT,
+    description: 'Run faster (or slower), with a separate multiplier for mid-air.',
+    settings: {
+      ground: { type: 'slider', label: 'Ground speed', default: 1.6, min: 0.25, max: 5, step: 0.05, unit: '×' },
+      air: { type: 'slider', label: 'Air speed', default: 1.6, min: 0.25, max: 5, step: 0.05, unit: '×' }
+    },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () {
+        var p = plat(); if (!p) return;
+        O().scale(p, 'maxspeed', O().onFloor() ? ctx.get('ground') : ctx.get('air'));
+      });
+    },
+    onDisable: function () { var p = plat(); if (p) O().unset(p, 'maxspeed'); }
+  });
 
-  onEnable(ctx) {
-    const box = document.createElement('div');
-    box.style.cssText =
-      'position:fixed;z-index:2147483640;padding:3px 7px;border-radius:6px;' +
-      'background:rgba(0,0,0,.55);font:600 14px ui-monospace,Consolas,monospace;pointer-events:none';
-    ctx.addElement(box); // removed for you when the mod is turned off
-    ctx.box = box;
-    ctx.frames = 0;
-    ctx.elapsed = 0;
-    box.textContent = '-- FPS';
-    this.applyStyle(ctx);
-  },
+  M.register({
+    id: 'jump', name: 'Jump Boost', category: CAT,
+    description: 'Jump higher (or lower).',
+    settings: { power: { type: 'slider', label: 'Jump power', default: 1.35, min: 0.3, max: 4, step: 0.05, unit: '×' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () { var p = plat(); if (p) O().scale(p, 'jumpStrength', ctx.get('power')); });
+    },
+    onDisable: function () { var p = plat(); if (p) O().unset(p, 'jumpStrength'); }
+  });
 
-  onTick(ctx, dt) {
-    ctx.frames++;
-    ctx.elapsed += dt;
-    if (ctx.elapsed >= 0.5) {
-      ctx.box.textContent = Math.round(ctx.frames / ctx.elapsed) + ' FPS';
-      ctx.frames = 0;
-      ctx.elapsed = 0;
+  M.register({
+    id: 'gravity', name: 'Gravity', category: CAT,
+    description: 'Change how hard gravity pulls you. 0.3 feels like the moon.',
+    settings: { amount: { type: 'slider', label: 'Gravity', default: 0.55, min: 0, max: 3, step: 0.05, unit: '×' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () { var p = plat(); if (p) O().scale(p, 'g', ctx.get('amount')); });
+    },
+    onDisable: function () { var p = plat(); if (p) O().unset(p, 'g'); }
+  });
+
+  M.register({
+    id: 'noclip', name: 'Noclip', category: CAT, keybind: 'KeyN',
+    description: 'Fly freely through walls and floors with the arrow keys / WASD.',
+    settings: {
+      speed: { type: 'slider', label: 'Speed', default: 700, min: 100, max: 3000, step: 50, unit: ' px/s' },
+      fast: { type: 'slider', label: 'Speed while holding Shift', default: 2.5, min: 1, max: 6, step: 0.25, unit: '×' },
+      safe: { type: 'toggle', label: 'Ignore spikes and rockets', default: true }
+    },
+    onEnable: function (ctx) {
+      O().lockHazards('noclip', ctx.get('safe'));
+      beforeTick(ctx, function () {
+        var o = O(), p = o.player(), b = o.platform();
+        if (!p || !b) return;
+        b.enabled = false;
+        b.dx = 0; b.dy = 0;
+        var push = o.behavior(p, 'PushOutSolid'); if (push) push.enabled = false;
+        var d = dt(); if (!d) return;
+        var sp = ctx.get('speed') * (o.down('ShiftLeft', 'ShiftRight') ? ctx.get('fast') : 1);
+        var ix = o.inputX(), iy = (o.down('ArrowDown', 'KeyS') ? 1 : 0) - (o.down('ArrowUp', 'KeyW', 'Space') ? 1 : 0);
+        if (ix || iy) o.setPos(p, p.x + ix * sp * d, p.y + iy * sp * d);
+      });
+    },
+    onSettingChange: function (ctx, key) { if (key === 'safe') O().lockHazards('noclip', ctx.get('safe')); },
+    onDisable: function () {
+      var o = O(); o.lockHazards('noclip', false);
+      var p = o.player(), b = o.platform();
+      if (b) { b.enabled = true; b.dx = 0; b.dy = 0; }
+      var push = o.behavior(p, 'PushOutSolid'); if (push) push.enabled = true;
     }
-  },
+  });
 
-  onSettingChange(ctx) {
-    this.applyStyle(ctx);
-  },
+  M.register({
+    id: 'fly', name: 'Fly', category: CAT, keybind: 'KeyF',
+    description: 'Float with no gravity. Walls still stop you (use Noclip to pass through).',
+    settings: { speed: { type: 'slider', label: 'Vertical speed', default: 450, min: 100, max: 2000, step: 25, unit: ' px/s' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () {
+        var o = O(), b = o.platform(); if (!b) return;
+        o.override(b, 'g', 0);
+        var iy = o.inputY();
+        b.dy = iy * ctx.get('speed');
+      });
+    },
+    onDisable: function () { var b = plat(); if (b) { O().unset(b, 'g'); b.dy = 0; } }
+  });
 
-  applyStyle(ctx) {
-    const s = ctx.box.style;
-    const corner = ctx.get('corner');
-    s.top = corner.startsWith('top') ? '8px' : '';
-    s.bottom = corner.startsWith('bottom') ? '8px' : '';
-    s.left = corner.endsWith('left') ? '8px' : '';
-    s.right = corner.endsWith('right') ? '8px' : '';
-    s.color = ctx.get('color');
-    s.fontSize = ctx.get('size') + 'px';
+  M.register({
+    id: 'air-jump', name: 'Air Jump', category: CAT,
+    description: 'Jump again in mid-air. Set a limit or go infinite.',
+    settings: {
+      limit: { type: 'slider', label: 'Air jumps (0 = infinite)', default: 0, min: 0, max: 10, step: 1 },
+      power: { type: 'slider', label: 'Air jump power', default: 1, min: 0.3, max: 2.5, step: 0.05, unit: '×' }
+    },
+    onEnable: function (ctx) {
+      var used = 0;
+      beforeTick(ctx, function () { if (O().onFloor()) used = 0; });
+      ctx.listen(window, 'keydown', function (e) {
+        if (e.repeat || ['ArrowUp', 'KeyW', 'Space'].indexOf(e.code) === -1) return;
+        var o = O(), b = o.platform();
+        if (!b || !b.enabled || o.onFloor()) return;
+        var lim = ctx.get('limit');
+        if (lim && used >= lim) return;
+        used++;
+        b.dy = -Math.abs(b.jumpStrength) * ctx.get('power');
+      }, true);
+    }
+  });
+
+  M.register({
+    id: 'glide', name: 'Glide', category: CAT,
+    description: 'Hold jump while falling to drift down slowly.',
+    settings: { fall: { type: 'slider', label: 'Glide fall speed', default: 120, min: 0, max: 600, step: 10, unit: ' px/s' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () {
+        var o = O(), b = o.platform();
+        if (b && !o.onFloor() && o.jumpHeld() && b.dy > ctx.get('fall')) b.dy = ctx.get('fall');
+      });
+    }
+  });
+
+  // Dash: short burst in the direction you're moving.
+  var dashUntil = 0, dashDir = 1, dashHooked = false, dashPower = 1400;
+  M.register({
+    id: 'dash', name: 'Dash', category: CAT, kind: 'action', keybind: 'KeyQ',
+    description: 'Burst forward in the direction you are moving.',
+    settings: {
+      power: { type: 'slider', label: 'Dash speed', default: 1400, min: 400, max: 4000, step: 50, unit: ' px/s' },
+      time: { type: 'slider', label: 'Dash length', default: 0.15, min: 0.05, max: 0.6, step: 0.01, unit: ' s' },
+      lift: { type: 'toggle', label: 'Cancel falling while dashing', default: true }
+    },
+    onRun: function (ctx) {
+      var o = O(), b = o.platform();
+      if (!b) return;
+      dashDir = o.inputX() || (b.dx < 0 ? -1 : 1);
+      dashPower = ctx.get('power');
+      dashUntil = performance.now() + ctx.get('time') * 1000;
+      var lift = ctx.get('lift');
+      if (!dashHooked) {
+        dashHooked = true;
+        o.onBeforeTick(function () {
+          var bb = O().platform(); if (!bb) return;
+          if (performance.now() < dashUntil) {
+            O().override(bb, 'maxspeed', dashPower);
+            bb.dx = dashDir * dashPower;
+            if (lift && bb.dy > 0) bb.dy = 0;
+          } else {
+            O().unset(bb, 'maxspeed');
+          }
+        });
+      }
+    }
+  });
+
+  M.register({
+    id: 'air-brake', name: 'Air Brake', category: CAT, kind: 'action', keybind: '',
+    description: 'Instantly stop all movement.',
+    onRun: function () { var b = plat(); if (b) { b.dx = 0; b.dy = 0; } }
+  });
+
+  M.register({
+    id: 'auto-jump', name: 'Auto Jump', category: CAT,
+    description: 'Jumps the moment you land (bunny hop).',
+    settings: { mode: { type: 'select', label: 'When', default: 'hold', options: [{ value: 'hold', label: 'While holding jump' }, { value: 'always', label: 'Always' }] } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () {
+        var o = O(), b = o.platform();
+        if (b && b.enabled && o.onFloor() && (ctx.get('mode') === 'always' || o.jumpHeld())) b.simjump = true;
+      });
+    }
+  });
+
+  M.register({
+    id: 'auto-walk', name: 'Auto Walk', category: CAT,
+    description: 'Keeps running without holding a key.',
+    settings: { dir: { type: 'select', label: 'Direction', default: 'right', options: [{ value: 'right', label: 'Right →' }, { value: 'left', label: '← Left' }] } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () {
+        var b = plat(); if (!b) return;
+        if (ctx.get('dir') === 'left') b.simleft = true; else b.simright = true;
+      });
+    }
+  });
+
+  M.register({
+    id: 'acceleration', name: 'Acceleration', category: CAT,
+    description: 'Reach full speed faster (or slower).',
+    settings: { mult: { type: 'slider', label: 'Acceleration', default: 3, min: 0.2, max: 10, step: 0.1, unit: '×' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () { var b = plat(); if (b) O().scale(b, 'acc', ctx.get('mult')); });
+    },
+    onDisable: function () { var b = plat(); if (b) O().unset(b, 'acc'); }
+  });
+
+  M.register({
+    id: 'ice', name: 'Ice Physics', category: CAT,
+    description: 'Slippery floors: you keep sliding after letting go.',
+    settings: { grip: { type: 'slider', label: 'Grip', default: 0.12, min: 0.02, max: 1, step: 0.01, unit: '×' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () { var b = plat(); if (b) O().scale(b, 'dec', ctx.get('grip')); });
+    },
+    onDisable: function () { var b = plat(); if (b) O().unset(b, 'dec'); }
+  });
+
+  M.register({
+    id: 'max-fall', name: 'Fall Speed Limit', category: CAT,
+    description: 'Cap (or raise) how fast you can fall.',
+    settings: { max: { type: 'slider', label: 'Max fall speed', default: 500, min: 50, max: 4000, step: 50, unit: ' px/s' } },
+    onEnable: function (ctx) {
+      beforeTick(ctx, function () { var b = plat(); if (b) O().override(b, 'maxFall', ctx.get('max')); });
+    },
+    onDisable: function () { var b = plat(); if (b) O().unset(b, 'maxFall'); }
+  });
+
+  M.register({
+    id: 'bounce', name: 'Bounce', category: CAT,
+    description: 'Bounce back up when you land hard, like a rubber ball.',
+    settings: {
+      bounciness: { type: 'slider', label: 'Bounciness', default: 0.7, min: 0.1, max: 1.2, step: 0.05 },
+      min: { type: 'slider', label: 'Minimum landing speed', default: 350, min: 50, max: 1500, step: 25, unit: ' px/s' }
+    },
+    onEnable: function (ctx) {
+      var lastDy = 0, wasFloor = true;
+      beforeTick(ctx, function () {
+        var o = O(), b = o.platform(); if (!b) return;
+        var fl = o.onFloor();
+        if (fl && !wasFloor && lastDy > ctx.get('min')) b.dy = -lastDy * ctx.get('bounciness');
+        wasFloor = fl;
+        lastDy = b.dy;
+      });
+    }
+  });
+
+  M.register({
+    id: 'step-boost', name: 'Speed Burst', category: CAT, keybind: '',
+    description: 'A big speed boost while held. Set its keybind to Hold mode.',
+    settings: { mult: { type: 'slider', label: 'Burst speed', default: 2.5, min: 1, max: 6, step: 0.1, unit: '×' } },
+    onEnable: function (ctx) {
+      if (!M.getKeybind('step-boost')) ctx.notify('Tip: give this a keybind in Hold mode');
+      beforeTick(ctx, function () {
+        var b = plat(); if (!b) return;
+        O().scale(b, 'maxspeed', ctx.get('mult'));
+        O().scale(b, 'acc', ctx.get('mult') * 2);
+      });
+    },
+    onDisable: function () { var b = plat(); if (b) { O().unset(b, 'maxspeed'); O().unset(b, 'acc'); } }
+  });
+})();
+
+})();
+
+// ----- mods/player.js -----
+;(function(){
+// OvO Client - Player modules
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Player';
+
+  function stop(b) { if (b) { b.dx = 0; b.dy = 0; } }
+  function centerOf(inst) {
+    if (inst.update_bbox) inst.update_bbox();
+    var bb = inst.bbox;
+    return bb ? { x: (bb.left + bb.right) / 2, y: (bb.top + bb.bottom) / 2 } : { x: inst.x, y: inst.y };
   }
-});
+  function flag() { return O().instances('flag')[0] || null; }
+  function tpToFlag() {
+    var o = O(), p = o.player(), f = flag();
+    if (!p || !f) return false;
+    var c = centerOf(f);
+    o.setPos(p, c.x, c.y);
+    stop(o.platform());
+    return true;
+  }
+
+  M.register({
+    id: 'god-mode', name: 'God Mode', category: CAT, keybind: 'KeyG',
+    description: 'Spikes and rockets can’t kill you.',
+    onEnable: function () { O().lockHazards('god-mode', true); },
+    onDisable: function () { O().lockHazards('god-mode', false); }
+  });
+
+  M.register({
+    id: 'tp-flag', name: 'Teleport to Finish', category: CAT, kind: 'action', keybind: 'KeyT',
+    description: 'Jump straight to the level’s end flag.',
+    onRun: function (ctx) { if (!tpToFlag()) ctx.notify('No end flag in this level', 'error'); }
+  });
+
+  M.register({
+    id: 'click-tp', name: 'Click Teleport', category: CAT,
+    description: 'Click anywhere on the game to teleport there.',
+    settings: {
+      button: { type: 'select', label: 'Mouse button', default: 'right', options: [{ value: 'right', label: 'Right click' }, { value: 'middle', label: 'Middle click' }, { value: 'shift', label: 'Shift + left' }] }
+    },
+    onEnable: function (ctx) {
+      var cv = O().canvas() || document;
+      ctx.listen(cv, 'mousedown', function (e) {
+        var mode = ctx.get('button');
+        var ok = (mode === 'right' && e.button === 2) || (mode === 'middle' && e.button === 1) || (mode === 'shift' && e.button === 0 && e.shiftKey);
+        if (!ok) return;
+        var o = O(), p = o.player();
+        if (!p) return;
+        var pos = o.toLayer(p.layer, e.clientX, e.clientY);
+        if (!pos) return;
+        e.preventDefault(); e.stopPropagation();
+        o.setPos(p, pos.x, pos.y);
+        stop(o.platform());
+      }, true);
+      ctx.listen(cv, 'contextmenu', function (e) { if (ctx.get('button') === 'right') e.preventDefault(); }, true);
+    }
+  });
+
+  M.register({
+    id: 'checkpoint', name: 'Checkpoints', category: CAT,
+    description: 'Save your position with one key and jump back to it with another. Great for practice.',
+    settings: {
+      saveKey: { type: 'key', label: 'Save checkpoint key', default: 'KeyC' },
+      loadKey: { type: 'key', label: 'Go to checkpoint key', default: 'KeyV' },
+      marker: { type: 'toggle', label: 'Show marker', default: true },
+      color: { type: 'color', label: 'Marker color', default: '#22d3ee', showIf: 'marker' }
+    },
+    onEnable: function (ctx) {
+      var saved = {};
+      ctx.listen(window, 'keydown', function (e) {
+        if (e.repeat) return;
+        var o = O(), p = o.player(), name = o.layoutName();
+        if (!p) return;
+        if (e.code === ctx.get('saveKey')) {
+          saved[name] = { x: p.x, y: p.y };
+          ctx.notify('Checkpoint saved');
+        } else if (e.code === ctx.get('loadKey')) {
+          var s = saved[name];
+          if (!s) return ctx.notify('No checkpoint in this level yet', 'error');
+          o.setPos(p, s.x, s.y);
+          stop(o.platform());
+        }
+      }, true);
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        if (!ctx.get('marker') || !info.player) return;
+        var s = saved[O().layoutName()];
+        if (!s) return;
+        var pt = O().toScreen(info.player.layer, s.x, s.y);
+        if (!pt) return;
+        var c = ctx.get('color');
+        g.strokeStyle = c; g.fillStyle = O().hexA(c, 0.25); g.lineWidth = 2;
+        g.beginPath(); g.moveTo(pt.x, pt.y + 14); g.lineTo(pt.x, pt.y - 26); g.stroke();
+        g.beginPath(); g.moveTo(pt.x, pt.y - 26); g.lineTo(pt.x + 18, pt.y - 20); g.lineTo(pt.x, pt.y - 14); g.closePath(); g.fill(); g.stroke();
+      }));
+    }
+  });
+
+  M.register({
+    id: 'restart', name: 'Quick Restart', category: CAT, kind: 'action', keybind: '',
+    description: 'Restart the current level instantly.',
+    onRun: function (ctx) { if (!O().restart()) ctx.notify('Not in a level', 'error'); }
+  });
+
+  // Remember where each level starts.
+  var spawn = null;
+  M.on('levelStart', function () {
+    var p = M.ovo && M.ovo.player();
+    spawn = p ? { layout: M.ovo.layoutName(), x: p.x, y: p.y } : null;
+  });
+  M.register({
+    id: 'tp-start', name: 'Teleport to Start', category: CAT, kind: 'action', keybind: '',
+    description: 'Go back to where the level started, without restarting it.',
+    onRun: function (ctx) {
+      var o = O(), p = o.player();
+      if (!p || !spawn || spawn.layout !== o.layoutName()) return ctx.notify('No start position yet', 'error');
+      o.setPos(p, spawn.x, spawn.y);
+      stop(o.platform());
+    }
+  });
+
+  M.register({
+    id: 'ghost', name: 'Ghost', category: CAT,
+    description: 'Make your character see-through, or fully invisible.',
+    settings: { opacity: { type: 'slider', label: 'Visibility', default: 0.35, min: 0, max: 1, step: 0.05 } },
+    onEnable: function (ctx) {
+      var touched = [];
+      ctx.onCleanup(O().onBeforeDraw(function () {
+        var parts = O().playerParts();
+        for (var i = 0; i < parts.length; i++) {
+          O().base(parts[i], 'opacity');
+          parts[i].opacity = ctx.get('opacity');
+          if (touched.indexOf(parts[i]) === -1) touched.push(parts[i]);
+        }
+      }));
+      ctx.onCleanup(function () { touched.forEach(function (p) { O().restore(p, 'opacity'); }); O().redraw(); });
+    }
+  });
+
+  M.register({
+    id: 'anti-void', name: 'Anti-Void', category: CAT,
+    description: 'Fall off the map and you’re put back on the last solid ground.',
+    settings: { drop: { type: 'slider', label: 'Rescue after falling', default: 900, min: 200, max: 4000, step: 50, unit: ' px' } },
+    onEnable: function (ctx) {
+      var safe = null, layout = '';
+      ctx.onCleanup(O().onAfterTick(function (rt) {
+        var o = O(), p = o.player();
+        if (!p) return;
+        if (o.layoutName() !== layout) { layout = o.layoutName(); safe = null; }
+        if (o.onFloor()) { safe = { x: p.x, y: p.y }; return; }
+        var lh = rt.running_layout ? rt.running_layout.height : Infinity;
+        if (safe && (p.y > safe.y + ctx.get('drop') || p.y > lh + 100)) {
+          o.setPos(p, safe.x, safe.y - 4);
+          stop(o.platform());
+          ctx.notify('Saved you from the void');
+        }
+      }));
+    }
+  });
+
+  M.register({
+    id: 'auto-finish', name: 'Auto Finish', category: CAT,
+    description: 'Teleports you to the flag a moment after each level starts.',
+    settings: { delay: { type: 'slider', label: 'Delay', default: 1, min: 0.1, max: 10, step: 0.1, unit: ' s' } },
+    onEnable: function (ctx) {
+      var timer = null;
+      function schedule() {
+        clearTimeout(timer);
+        timer = setTimeout(tpToFlag, ctx.get('delay') * 1000);
+      }
+      ctx.on('levelStart', schedule);
+      if (O().inLevel()) schedule();
+      ctx.onCleanup(function () { clearTimeout(timer); });
+    }
+  });
+
+  M.register({
+    id: 'freeze', name: 'Freeze Player', category: CAT,
+    description: 'Hold your character perfectly still in the air.',
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onBeforeTick(function () {
+        var b = O().platform();
+        if (b) { b.enabled = false; stop(b); }
+      }));
+    },
+    onDisable: function () { var b = O().platform(); if (b) b.enabled = true; }
+  });
+})();
+
+})();
+
+// ----- mods/world.js -----
+;(function(){
+// OvO Client - World modules
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'World';
+
+  // --- Hitboxes ----------------------------------------------------------------
+  var HB = [
+    ['player', 'Player', '#3ee08f', true],
+    ['spikes', 'Spikes', '#ff4d6d', true],
+    ['rockets', 'Rockets & launchers', '#ff9f43', true],
+    ['portals', 'Portals', '#b388ff', true],
+    ['flag', 'End flag', '#ffd166', true],
+    ['coins', 'Coins', '#fde047', true],
+    ['jumpboost', 'Jump boosts', '#22d3ee', true],
+    ['gravity', 'Gravity zones', '#60a5fa', false],
+    ['solids', 'Solid ground & walls', '#94a3b8', false],
+    ['jumpthrough', 'Jump-through platforms', '#a3e635', false],
+    ['triggers', 'Triggers & no-entry zones', '#f472b6', false]
+  ];
+  var hbSettings = {};
+  HB.forEach(function (g) {
+    hbSettings['show_' + g[0]] = { type: 'toggle', label: g[1], default: g[3], group: 'Show' };
+  });
+  HB.forEach(function (g) {
+    hbSettings['color_' + g[0]] = { type: 'color', label: g[1], default: g[2], group: 'Colors', showIf: 'show_' + g[0] };
+  });
+  hbSettings.fill = { type: 'slider', label: 'Fill opacity', default: 0.18, min: 0, max: 0.8, step: 0.02, group: 'Style' };
+  hbSettings.width = { type: 'slider', label: 'Line width', default: 1.6, min: 0.5, max: 5, step: 0.1, unit: 'px', group: 'Style' };
+  hbSettings.glow = { type: 'toggle', label: 'Glow', default: true, group: 'Style' };
+  hbSettings.labels = { type: 'toggle', label: 'Name labels', default: false, group: 'Style' };
+  hbSettings.center = { type: 'toggle', label: 'Center dots', default: false, group: 'Style' };
+
+  M.register({
+    id: 'hitboxes', name: 'Hitboxes', category: CAT, keybind: 'KeyH',
+    description: 'See the real collision shapes of spikes, players, portals, coins and more.',
+    settings: hbSettings,
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var o = O();
+        var fillA = ctx.get('fill'), lw = ctx.get('width'), glow = ctx.get('glow'), labels = ctx.get('labels'), dots = ctx.get('center');
+        g.font = '600 10px "Segoe UI",system-ui,sans-serif';
+        for (var gi = 0; gi < HB.length; gi++) {
+          var key = HB[gi][0];
+          if (!ctx.get('show_' + key)) continue;
+          var color = ctx.get('color_' + key);
+          var list = o.instances(key);
+          if (glow) { g.shadowColor = color; g.shadowBlur = 8; } else g.shadowBlur = 0;
+          for (var i = 0; i < list.length; i++) {
+            var inst = list[i];
+            if (inst.layer && inst.layer.visible === false) continue;
+            var pts = o.outline(inst);
+            if (!pts) continue;
+            if (pts.every(function (p) { return p.x < -50 || p.y < -50 || p.x > info.width + 50 || p.y > info.height + 50; })) continue;
+            o.drawPoly(g, pts, color, fillA ? o.hexA(color, fillA) : null, lw);
+            if (dots || labels) {
+              var c = o.center(inst);
+              if (c && dots) { g.fillStyle = color; g.beginPath(); g.arc(c.x, c.y, 2.5, 0, 6.283); g.fill(); }
+              if (c && labels) { g.shadowBlur = 0; g.fillStyle = color; g.textAlign = 'center'; g.fillText(HB[gi][1].replace(/ .*/, ''), c.x, Math.min.apply(null, pts.map(function (p) { return p.y; })) - 4); if (glow) g.shadowBlur = 8; }
+            }
+          }
+        }
+      }, 10));
+    }
+  });
+
+  // --- Coins ---------------------------------------------------------------------
+  function playerCenter() {
+    var p = O().player();
+    if (!p) return null;
+    if (p.update_bbox) p.update_bbox();
+    var b = p.bbox;
+    return b ? { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 } : { x: p.x, y: p.y };
+  }
+
+  M.register({
+    id: 'coin-magnet', name: 'Coin Magnet', category: CAT,
+    description: 'Coins near you fly into your hands.',
+    settings: {
+      radius: { type: 'slider', label: 'Range', default: 450, min: 50, max: 3000, step: 25, unit: ' px' },
+      speed: { type: 'slider', label: 'Pull speed', default: 900, min: 100, max: 5000, step: 50, unit: ' px/s' },
+      ring: { type: 'toggle', label: 'Show range', default: true }
+    },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onBeforeTick(function (rt) {
+        var c = playerCenter(); if (!c) return;
+        var r = ctx.get('radius'), step = ctx.get('speed') * (rt.dt || 0.016);
+        O().instances('coins').forEach(function (coin) {
+          var dx = c.x - coin.x, dy = c.y - coin.y, d = Math.sqrt(dx * dx + dy * dy);
+          if (d > r || d < 1) return;
+          var k = Math.min(1, step / d);
+          O().setPos(coin, coin.x + dx * k, coin.y + dy * k);
+        });
+      }));
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        if (!ctx.get('ring') || !info.player) return;
+        var c = playerCenter(), o = O();
+        var a = o.toScreen(info.player.layer, c.x, c.y), b = o.toScreen(info.player.layer, c.x + ctx.get('radius'), c.y);
+        if (!a || !b) return;
+        g.strokeStyle = 'rgba(253,224,71,.35)'; g.setLineDash([6, 6]); g.lineWidth = 1.5;
+        g.beginPath(); g.arc(a.x, a.y, Math.abs(b.x - a.x), 0, 6.283); g.stroke();
+      }));
+    }
+  });
+
+  M.register({
+    id: 'collect-coins', name: 'Collect All Coins', category: CAT, kind: 'action', keybind: '',
+    description: 'Pulls every coin in the level to you at once.',
+    onRun: function (ctx) {
+      var c = playerCenter(); if (!c) return;
+      var coins = O().instances('coins');
+      coins.forEach(function (coin) { O().setPos(coin, c.x, c.y); });
+      ctx.notify(coins.length ? 'Grabbed ' + coins.length + ' coin' + (coins.length > 1 ? 's' : '') : 'No coins left here');
+    }
+  });
+
+  // --- Level navigation ----------------------------------------------------------
+  M.register({
+    id: 'next-level', name: 'Next Level', category: CAT, kind: 'action', keybind: 'BracketRight',
+    description: 'Skip to the next level.',
+    onRun: function (ctx) { if (!O().nextLevel()) ctx.notify('No next level from here', 'error'); }
+  });
+  M.register({
+    id: 'prev-level', name: 'Previous Level', category: CAT, kind: 'action', keybind: 'BracketLeft',
+    description: 'Go back one level.',
+    onRun: function (ctx) { if (!O().prevLevel()) ctx.notify('No previous level from here', 'error'); }
+  });
+  M.register({
+    id: 'level-warp', name: 'Level Warp', category: CAT, kind: 'action', keybind: '',
+    description: 'Jump to any level by number.',
+    settings: { level: { type: 'slider', label: 'Level', default: 1, min: 1, max: 100, step: 1 } },
+    onRun: function (ctx) {
+      var n = ctx.get('level');
+      if (!O().goToLevel(n)) ctx.notify('Level ' + n + ' doesn’t exist in this version', 'error');
+    }
+  });
+
+  // --- Time & camera --------------------------------------------------------------
+  M.register({
+    id: 'game-speed', name: 'Game Speed', category: CAT, keybind: '',
+    description: 'Slow-mo for practice, or speed the whole game up.',
+    settings: { speed: { type: 'slider', label: 'Game speed', default: 0.5, min: 0.05, max: 3, step: 0.05, unit: '×' } },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onBeforeTick(function (rt) { O().override(rt, 'timescale', ctx.get('speed')); }));
+    },
+    onDisable: function () { var rt = O().rt(); if (rt) { O().unset(rt, 'timescale'); if (rt.timescale !== 1 && rt.timescale > 0) rt.timescale = 1; } }
+  });
+
+  M.register({
+    id: 'zoom', name: 'Zoom', category: CAT, keybind: '',
+    description: 'Zoom the camera out to see more of the level (or in).',
+    settings: { zoom: { type: 'slider', label: 'Zoom', default: 0.6, min: 0.2, max: 2.5, step: 0.05, unit: '×' } },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onBeforeTick(function (rt) {
+        var L = rt.running_layout; if (!L) return;
+        O().override(L, 'scale', ctx.get('zoom'));
+        if (L.boundScrolling !== undefined) O().override(L, 'boundScrolling', false);
+      }));
+    },
+    onDisable: function () {
+      var rt = O().rt(); var L = rt && rt.running_layout;
+      if (L) { O().unset(L, 'scale'); O().unset(L, 'boundScrolling'); if (L.scale !== 1) L.scale = 1; }
+      O().redraw();
+    }
+  });
+
+  // --- Hazards ---------------------------------------------------------------------
+  M.register({
+    id: 'no-spikes', name: 'No Spikes', category: CAT,
+    description: 'Removes spikes: they disappear and can’t hurt you.',
+    onEnable: function (ctx) {
+      O().lockHazards('no-spikes', true);
+      var hidden = [];
+      ctx.onCleanup(O().onBeforeDraw(function () {
+        O().instances('spikes').forEach(function (s) { if (s.visible) { s.visible = false; hidden.push(s); } });
+      }));
+      ctx.onCleanup(function () { hidden.forEach(function (s) { s.visible = true; }); O().redraw(); });
+    },
+    onDisable: function () { O().lockHazards('no-spikes', false); }
+  });
+
+  M.register({
+    id: 'freeze-rockets', name: 'Freeze Rockets', category: CAT,
+    description: 'Rockets stop in mid-air and launchers stop firing.',
+    settings: { safe: { type: 'toggle', label: 'Also make rockets harmless', default: true } },
+    onEnable: function (ctx) {
+      var touched = [];
+      ctx.onCleanup(O().onBeforeTick(function () {
+        O().instances('rockets').forEach(function (r) {
+          (r.behavior_insts || []).forEach(function (b) {
+            var n = b.type && b.type.name;
+            if ((n === 'Bullet' || n === 'Turret') && b.enabled !== false) { b.enabled = false; touched.push(b); }
+          });
+          if (ctx.get('safe') && r.collisionsEnabled) r.collisionsEnabled = false;
+        });
+      }));
+      ctx.onCleanup(function () {
+        touched.forEach(function (b) { b.enabled = true; });
+        O().instances('rockets').forEach(function (r) { r.collisionsEnabled = true; });
+      });
+    }
+  });
+
+  M.register({
+    id: 'no-gravity-zones', name: 'No Gravity Zones', category: CAT,
+    description: 'Gravity zones stop flipping or changing your gravity.',
+    onEnable: function (ctx) {
+      var touched = [];
+      ctx.onCleanup(O().onBeforeTick(function () {
+        O().instances('gravity').forEach(function (z) { if (z.collisionsEnabled !== false) { z.collisionsEnabled = false; touched.push(z); } });
+      }));
+      ctx.onCleanup(function () { touched.forEach(function (z) { z.collisionsEnabled = true; }); });
+    }
+  });
+
+  M.register({
+    id: 'hide-decor', name: 'Hide Decorations', category: CAT,
+    description: 'Removes background particles and decorations for a cleaner view.',
+    onEnable: function (ctx) {
+      var hidden = [];
+      ctx.onCleanup(O().onBeforeDraw(function () {
+        O().instances('decor').forEach(function (d) { if (d.visible) { d.visible = false; hidden.push(d); } });
+      }));
+      ctx.onCleanup(function () { hidden.forEach(function (d) { d.visible = true; }); O().redraw(); });
+    }
+  });
+})();
+
+})();
+
+// ----- mods/render.js -----
+;(function(){
+// OvO Client - Render modules
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Render';
+
+  function pcenter(info) { return info.player ? O().center(info.player) : null; }
+
+  M.register({
+    id: 'tracers', name: 'Tracers', category: CAT,
+    description: 'Lines from you to the flag, coins and portals.',
+    settings: {
+      flag: { type: 'toggle', label: 'End flag', default: true, group: 'Targets' },
+      coins: { type: 'toggle', label: 'Coins', default: true, group: 'Targets' },
+      portals: { type: 'toggle', label: 'Portals', default: true, group: 'Targets' },
+      spikes: { type: 'toggle', label: 'Spikes', default: false, group: 'Targets' },
+      flagColor: { type: 'color', label: 'Flag color', default: '#ffd166', group: 'Colors', showIf: 'flag' },
+      coinColor: { type: 'color', label: 'Coin color', default: '#fde047', group: 'Colors', showIf: 'coins' },
+      portalColor: { type: 'color', label: 'Portal color', default: '#b388ff', group: 'Colors', showIf: 'portals' },
+      spikeColor: { type: 'color', label: 'Spike color', default: '#ff4d6d', group: 'Colors', showIf: 'spikes' },
+      width: { type: 'slider', label: 'Line width', default: 1.5, min: 0.5, max: 5, step: 0.1, unit: 'px', group: 'Style' },
+      dashed: { type: 'toggle', label: 'Dashed lines', default: false, group: 'Style' },
+      opacity: { type: 'slider', label: 'Opacity', default: 0.8, min: 0.1, max: 1, step: 0.05, group: 'Style' }
+    },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var c = pcenter(info); if (!c) return;
+        g.globalAlpha = ctx.get('opacity');
+        g.lineWidth = ctx.get('width');
+        if (ctx.get('dashed')) g.setLineDash([8, 6]);
+        [['flag', 'flagColor'], ['coins', 'coinColor'], ['portals', 'portalColor'], ['spikes', 'spikeColor']].forEach(function (t) {
+          if (!ctx.get(t[0])) return;
+          g.strokeStyle = ctx.get(t[1]);
+          O().instances(t[0]).forEach(function (inst) {
+            var e = O().center(inst); if (!e) return;
+            g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(e.x, e.y); g.stroke();
+          });
+        });
+      }, 5));
+    }
+  });
+
+  M.register({
+    id: 'esp', name: 'ESP Labels', category: CAT,
+    description: 'Name and distance tags over important objects.',
+    settings: {
+      flag: { type: 'toggle', label: 'End flag', default: true },
+      coins: { type: 'toggle', label: 'Coins', default: true },
+      portals: { type: 'toggle', label: 'Portals', default: true },
+      boxes: { type: 'toggle', label: 'Corner boxes', default: true },
+      size: { type: 'slider', label: 'Text size', default: 11, min: 8, max: 20, step: 1, unit: 'px' }
+    },
+    onEnable: function (ctx) {
+      var names = { flag: ['Finish', '#ffd166'], coins: ['Coin', '#fde047'], portals: ['Portal', '#b388ff'] };
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var p = info.player;
+        g.font = '700 ' + ctx.get('size') + 'px "Segoe UI",system-ui,sans-serif';
+        g.textAlign = 'center';
+        Object.keys(names).forEach(function (k) {
+          if (!ctx.get(k)) return;
+          O().instances(k).forEach(function (inst) {
+            var pts = O().outline(inst); if (!pts) return;
+            var xs = pts.map(function (q) { return q.x; }), ys = pts.map(function (q) { return q.y; });
+            var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+            var col = names[k][1];
+            if (ctx.get('boxes')) {
+              var L = Math.max(5, Math.min(14, (x1 - x0) / 3));
+              g.strokeStyle = col; g.lineWidth = 2;
+              g.beginPath();
+              g.moveTo(x0, y0 + L); g.lineTo(x0, y0); g.lineTo(x0 + L, y0);
+              g.moveTo(x1 - L, y0); g.lineTo(x1, y0); g.lineTo(x1, y0 + L);
+              g.moveTo(x1, y1 - L); g.lineTo(x1, y1); g.lineTo(x1 - L, y1);
+              g.moveTo(x0 + L, y1); g.lineTo(x0, y1); g.lineTo(x0, y1 - L);
+              g.stroke();
+            }
+            var dist = p ? Math.round(Math.hypot(inst.x - p.x, inst.y - p.y)) : 0;
+            var label = names[k][0] + (p ? '  ' + dist + 'px' : '');
+            var w = g.measureText(label).width + 10;
+            g.fillStyle = 'rgba(10,12,20,.7)';
+            g.fillRect((x0 + x1) / 2 - w / 2, y0 - ctx.get('size') - 10, w, ctx.get('size') + 6);
+            g.fillStyle = col;
+            g.fillText(label, (x0 + x1) / 2, y0 - 8);
+          });
+        });
+      }, 6));
+    }
+  });
+
+  M.register({
+    id: 'flag-compass', name: 'Flag Compass', category: CAT,
+    description: 'An arrow at the edge of the screen points to the end flag when it’s off-screen.',
+    settings: { color: { type: 'color', label: 'Arrow color', default: '#ffd166' } },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var f = O().instances('flag')[0]; if (!f) return;
+        var e = O().center(f); if (!e) return;
+        var m = 40;
+        if (e.x > m && e.y > m && e.x < info.width - m && e.y < info.height - m) return;
+        var cx = info.width / 2, cy = info.height / 2, ang = Math.atan2(e.y - cy, e.x - cx);
+        var r = Math.min(info.width, info.height) / 2 - m;
+        var ax = cx + Math.cos(ang) * r, ay = cy + Math.sin(ang) * r;
+        g.translate(ax, ay); g.rotate(ang);
+        g.fillStyle = ctx.get('color'); g.shadowColor = ctx.get('color'); g.shadowBlur = 12;
+        g.beginPath(); g.moveTo(16, 0); g.lineTo(-10, -11); g.lineTo(-4, 0); g.lineTo(-10, 11); g.closePath(); g.fill();
+      }, 7));
+    }
+  });
+
+  M.register({
+    id: 'trail', name: 'Trail', category: CAT,
+    description: 'Leaves a glowing trail behind you.',
+    settings: {
+      length: { type: 'slider', label: 'Length', default: 40, min: 5, max: 200, step: 1, unit: ' pts' },
+      width: { type: 'slider', label: 'Width', default: 6, min: 1, max: 24, step: 1, unit: 'px' },
+      rainbow: { type: 'toggle', label: 'Rainbow', default: true },
+      color: { type: 'color', label: 'Color (when rainbow is off)', default: '#7c5cff' }
+    },
+    onEnable: function (ctx) {
+      var pts = [], layout = '';
+      ctx.onCleanup(O().onAfterTick(function () {
+        var o = O(), p = o.player(); if (!p) return;
+        if (o.layoutName() !== layout) { layout = o.layoutName(); pts = []; }
+        if (p.update_bbox) p.update_bbox();
+        var b = p.bbox;
+        pts.push({ x: b ? (b.left + b.right) / 2 : p.x, y: b ? (b.top + b.bottom) / 2 : p.y });
+        while (pts.length > ctx.get('length')) pts.shift();
+      }));
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        if (!info.player || pts.length < 2) return;
+        var L = info.player.layer, w = ctx.get('width'), rb = ctx.get('rainbow'), t = performance.now() / 10;
+        g.lineCap = 'round';
+        var prev = O().toScreen(L, pts[0].x, pts[0].y);
+        for (var i = 1; i < pts.length; i++) {
+          var cur = O().toScreen(L, pts[i].x, pts[i].y);
+          var k = i / pts.length;
+          g.strokeStyle = rb ? 'hsla(' + ((t + i * 8) % 360) + ',95%,62%,' + k + ')' : O().hexA(ctx.get('color'), k);
+          g.lineWidth = w * k;
+          g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(cur.x, cur.y); g.stroke();
+          prev = cur;
+        }
+      }, 1));
+    }
+  });
+
+  M.register({
+    id: 'velocity-vector', name: 'Velocity Arrow', category: CAT,
+    description: 'Draws an arrow showing which way and how fast you’re moving.',
+    settings: {
+      scale: { type: 'slider', label: 'Arrow length', default: 0.15, min: 0.05, max: 0.6, step: 0.01 },
+      color: { type: 'color', label: 'Color', default: '#22d3ee' }
+    },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var b = O().platform(), c = pcenter(info); if (!b || !c) return;
+        var vx = b.dx * ctx.get('scale'), vy = b.dy * ctx.get('scale');
+        if (Math.hypot(vx, vy) < 3) return;
+        var ex = c.x + vx, ey = c.y + vy, a = Math.atan2(vy, vx);
+        g.strokeStyle = g.fillStyle = ctx.get('color'); g.lineWidth = 3; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(ex, ey); g.stroke();
+        g.beginPath(); g.moveTo(ex + Math.cos(a) * 8, ey + Math.sin(a) * 8);
+        g.lineTo(ex + Math.cos(a + 2.5) * 9, ey + Math.sin(a + 2.5) * 9);
+        g.lineTo(ex + Math.cos(a - 2.5) * 9, ey + Math.sin(a - 2.5) * 9); g.closePath(); g.fill();
+      }, 8));
+    }
+  });
+
+  M.register({
+    id: 'grid', name: 'Grid', category: CAT,
+    description: 'A world-aligned grid for planning routes and measuring jumps.',
+    settings: {
+      size: { type: 'slider', label: 'Cell size', default: 64, min: 16, max: 256, step: 8, unit: ' px' },
+      opacity: { type: 'slider', label: 'Opacity', default: 0.18, min: 0.05, max: 0.8, step: 0.01 },
+      coords: { type: 'toggle', label: 'Show coordinates', default: false }
+    },
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onDraw(function (g, info) {
+        var p = info.player; if (!p) return;
+        var o = O(), L = p.layer, cv = o.canvas(); if (!cv) return;
+        var r = cv.getBoundingClientRect();
+        var a = o.toLayer(L, r.left, r.top), b = o.toLayer(L, r.right, r.bottom); if (!a || !b) return;
+        var s = ctx.get('size');
+        g.strokeStyle = 'rgba(255,255,255,' + ctx.get('opacity') + ')'; g.lineWidth = 1;
+        g.fillStyle = 'rgba(255,255,255,' + Math.min(1, ctx.get('opacity') * 2.5) + ')'; g.font = '9px ui-monospace,Consolas,monospace';
+        var x, y, pt;
+        for (x = Math.floor(a.x / s) * s; x <= b.x; x += s) {
+          pt = o.toScreen(L, x, 0); g.beginPath(); g.moveTo(pt.x, r.top); g.lineTo(pt.x, r.bottom); g.stroke();
+          if (ctx.get('coords')) g.fillText(String(x), pt.x + 2, r.top + 10);
+        }
+        for (y = Math.floor(a.y / s) * s; y <= b.y; y += s) {
+          pt = o.toScreen(L, 0, y); g.beginPath(); g.moveTo(r.left, pt.y); g.lineTo(r.right, pt.y); g.stroke();
+          if (ctx.get('coords')) g.fillText(String(y), r.left + 2, pt.y - 2);
+        }
+      }, -5));
+    }
+  });
+
+  function filterString(ctx) {
+    return 'hue-rotate(' + ctx.get('hue') + 'deg) saturate(' + ctx.get('saturation') + ') brightness(' + ctx.get('brightness') + ') contrast(' + ctx.get('contrast') + ')' +
+      (ctx.get('grayscale') ? ' grayscale(1)' : '') + (ctx.get('invert') ? ' invert(1)' : '') + (ctx.get('sepia') ? ' sepia(.8)' : '');
+  }
+  M.register({
+    id: 'color-filter', name: 'Color Filter', category: CAT,
+    description: 'Recolor the whole game: hue, saturation, brightness, contrast and more.',
+    settings: {
+      hue: { type: 'slider', label: 'Hue shift', default: 0, min: 0, max: 360, step: 1, unit: '°' },
+      saturation: { type: 'slider', label: 'Saturation', default: 1.3, min: 0, max: 3, step: 0.05, unit: '×' },
+      brightness: { type: 'slider', label: 'Brightness', default: 1, min: 0.3, max: 2, step: 0.05, unit: '×' },
+      contrast: { type: 'slider', label: 'Contrast', default: 1.1, min: 0.3, max: 2.5, step: 0.05, unit: '×' },
+      grayscale: { type: 'toggle', label: 'Black & white', default: false },
+      invert: { type: 'toggle', label: 'Invert colors', default: false },
+      sepia: { type: 'toggle', label: 'Sepia', default: false }
+    },
+    onEnable: function (ctx) { O().setFilter('color-filter', filterString(ctx)); },
+    onSettingChange: function (ctx) { O().setFilter('color-filter', filterString(ctx)); },
+    onDisable: function () { O().setFilter('color-filter', null); }
+  });
+
+  M.register({
+    id: 'rainbow', name: 'Rainbow Mode', category: CAT,
+    description: 'Cycles the colors of the whole game.',
+    settings: { speed: { type: 'slider', label: 'Speed', default: 60, min: 5, max: 400, step: 5, unit: '°/s' } },
+    onEnable: function (ctx) {
+      var h = 0;
+      ctx.on('tick', function (dt) { h = (h + ctx.get('speed') * dt) % 360; O().setFilter('rainbow', 'hue-rotate(' + h.toFixed(1) + 'deg)'); });
+    },
+    onDisable: function () { O().setFilter('rainbow', null); }
+  });
+
+  M.register({
+    id: 'mirror', name: 'Mirror Mode', category: CAT,
+    description: 'Flips the screen. Controls stay the same, so it’s a real brain-twister.',
+    settings: { axis: { type: 'select', label: 'Flip', default: 'x', options: [{ value: 'x', label: 'Left ↔ right' }, { value: 'y', label: 'Upside down' }, { value: 'xy', label: 'Both' }] } },
+    onEnable: function (ctx) { apply(ctx); },
+    onSettingChange: function (ctx) { apply(ctx); },
+    onDisable: function () { O().setTransform('mirror', null); }
+  });
+  function apply(ctx) {
+    var a = ctx.get('axis');
+    O().setTransform('mirror', a === 'x' ? 'scaleX(-1)' : a === 'y' ? 'scaleY(-1)' : 'scale(-1,-1)');
+  }
+
+  M.register({
+    id: 'crt', name: 'CRT Effect', category: CAT,
+    description: 'Retro scanlines and a vignette, like an old TV.',
+    settings: {
+      lines: { type: 'slider', label: 'Scanlines', default: 0.25, min: 0, max: 0.7, step: 0.01 },
+      vignette: { type: 'slider', label: 'Vignette', default: 0.55, min: 0, max: 1, step: 0.01 }
+    },
+    onEnable: function (ctx) {
+      var el = document.createElement('div');
+      el.setAttribute('data-ovo-ui', '');
+      el.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483400';
+      ctx.addElement(el);
+      ctx.el = el;
+      style(ctx);
+    },
+    onSettingChange: function (ctx) { style(ctx); }
+  });
+  function style(ctx) {
+    ctx.el.style.background =
+      'repeating-linear-gradient(0deg,rgba(0,0,0,' + ctx.get('lines') + ') 0 1px,transparent 1px 3px),' +
+      'radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,' + ctx.get('vignette') + ') 100%)';
+  }
+
+  M.register({
+    id: 'hide-titles', name: 'Hide Level Titles', category: CAT,
+    description: 'Hides the big level number and subtitle text in the background.',
+    onEnable: function (ctx) {
+      var hidden = [];
+      ctx.onCleanup(O().onBeforeDraw(function () {
+        O().instances(['layoutnumber', 'layoutsubtitle']).forEach(function (d) { if (d.visible) { d.visible = false; hidden.push(d); } });
+      }));
+      ctx.onCleanup(function () { hidden.forEach(function (d) { d.visible = true; }); O().redraw(); });
+    }
+  });
+})();
+
+})();
+
+// ----- mods/hud.js -----
+;(function(){
+// OvO Client - HUD modules (drag them around with "Edit HUD layout")
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'HUD';
+
+  function fmtTime(s, dec) {
+    if (!isFinite(s) || s < 0) s = 0;
+    var m = Math.floor(s / 60), sec = s - m * 60;
+    var str = sec.toFixed(dec);
+    if (sec < 10) str = '0' + str;
+    return (m ? m + ':' : '') + str;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // --- Speedrun timer --------------------------------------------------------------
+  M.register({
+    id: 'timer', name: 'Speedrun Timer', category: CAT, enabledByDefault: false,
+    description: 'Per-level timer with your personal bests saved, plus recent splits.',
+    hudPos: { x: 1, y: 10 },
+    settings: {
+      decimals: { type: 'slider', label: 'Decimals', default: 2, min: 0, max: 3, step: 1 },
+      showBest: { type: 'toggle', label: 'Show personal best', default: true },
+      splits: { type: 'slider', label: 'Recent splits shown', default: 3, min: 0, max: 8, step: 1 },
+      resetOnDeath: { type: 'toggle', label: 'Restart timer when you die', default: true },
+      big: { type: 'slider', label: 'Timer size', default: 26, min: 14, max: 48, step: 1, unit: 'px' },
+      clear: { type: 'button', label: 'Personal bests', default: 'Clear all PBs', onClick: function (ctx) { ctx.data().best = {}; ctx.saveData(); ctx.notify('Personal bests cleared'); } }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var data = ctx.data(); data.best = data.best || {};
+      var start = performance.now(), running = O() && O().inLevel(), level = O() ? O().layoutName() : '';
+      var splits = [], flash = 0;
+      ctx.on('layoutChanged', function (name) { level = name; start = performance.now(); running = O().levelNumber(name) !== null; });
+      ctx.on('respawn', function () { if (ctx.get('resetOnDeath')) start = performance.now(); });
+      ctx.on('levelComplete', function (name) {
+        var t = (performance.now() - start) / 1000;
+        var prev = data.best[name];
+        var pb = !prev || t < prev;
+        if (pb) { data.best[name] = t; ctx.saveData(); flash = performance.now(); }
+        splits.unshift({ name: name, t: t, delta: prev ? t - prev : null, pb: pb });
+        splits = splits.slice(0, 8);
+        running = false;
+      });
+      ctx.on('tick', function () {
+        var dec = ctx.get('decimals');
+        var t = running ? (performance.now() - start) / 1000 : (splits[0] ? splits[0].t : 0);
+        var best = data.best[level];
+        var pbGlow = performance.now() - flash < 1500;
+        var html = '<div class="dim" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">' + esc(level || 'Menu') + (pbGlow ? ' · <span class="acc">NEW PB!</span>' : '') + '</div>' +
+          '<div class="mono" style="font-size:' + ctx.get('big') + 'px;font-weight:800;' + (pbGlow ? 'color:var(--ovo-accent2)' : '') + '">' + fmtTime(t, dec) + '</div>';
+        if (ctx.get('showBest')) html += '<div class="dim mono" style="font-size:12px">PB ' + (best ? fmtTime(best, dec) : '--') + '</div>';
+        var n = ctx.get('splits');
+        if (n && splits.length) {
+          html += '<div style="margin-top:4px;border-top:1px solid rgba(255,255,255,.1);padding-top:4px;font-size:11.5px">';
+          splits.slice(0, n).forEach(function (s) {
+            var d = s.delta === null ? '' : (s.delta <= 0 ? '<span style="color:#3ee08f">' : '<span style="color:#ff6b6b">+') + s.delta.toFixed(2) + '</span>';
+            html += '<div class="mono" style="display:flex;gap:10px;justify-content:space-between"><span class="dim">' + esc(s.name.replace('Level ', 'L')) + '</span><span>' + fmtTime(s.t, dec) + ' ' + d + '</span></div>';
+          });
+          html += '</div>';
+        }
+        if (hud.body.innerHTML !== html) hud.body.innerHTML = html;
+      });
+    }
+  });
+
+  // --- Keystrokes --------------------------------------------------------------------
+  M.register({
+    id: 'keystrokes', name: 'Keystrokes', category: CAT,
+    description: 'Shows the keys you’re pressing. Great for videos.',
+    hudPos: { x: 1, y: 70 },
+    settings: {
+      layout: { type: 'select', label: 'Keys', default: 'arrows', options: [{ value: 'arrows', label: 'Arrows' }, { value: 'wasd', label: 'WASD' }, { value: 'both', label: 'Both' }] },
+      space: { type: 'toggle', label: 'Show space bar', default: true },
+      size: { type: 'slider', label: 'Key size', default: 38, min: 24, max: 70, step: 1, unit: 'px' },
+      color: { type: 'color', label: 'Pressed color', default: '#7c5cff' }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud({ bare: true });
+      var keys = {}, built = '';
+      function key(code, label, w) {
+        var s = ctx.get('size');
+        var el = document.createElement('div');
+        el.textContent = label;
+        el.style.cssText = 'display:grid;place-items:center;width:' + (w || s) + 'px;height:' + s + 'px;border-radius:8px;background:rgba(12,14,22,.62);border:1px solid rgba(255,255,255,.1);font-weight:800;font-size:' + Math.round(s * 0.38) + 'px;transition:background .06s,transform .06s';
+        keys[code] = keys[code] || [];
+        keys[code].push(el);
+        return el;
+      }
+      function row(items, pad) {
+        var r = document.createElement('div');
+        r.style.cssText = 'display:flex;gap:4px;justify-content:center;margin-top:4px' + (pad ? ';padding-left:' + pad + 'px' : '');
+        items.forEach(function (i) { r.appendChild(i); });
+        return r;
+      }
+      function build() {
+        keys = {};
+        var b = hud.body; b.textContent = '';
+        var s = ctx.get('size'), L = ctx.get('layout');
+        var wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;gap:12px;align-items:flex-end';
+        if (L !== 'wasd') {
+          var g1 = document.createElement('div');
+          g1.appendChild(row([key('ArrowUp', '↑')]));
+          g1.appendChild(row([key('ArrowLeft', '←'), key('ArrowDown', '↓'), key('ArrowRight', '→')]));
+          wrap.appendChild(g1);
+        }
+        if (L !== 'arrows') {
+          var g2 = document.createElement('div');
+          g2.appendChild(row([key('KeyW', 'W')]));
+          g2.appendChild(row([key('KeyA', 'A'), key('KeyS', 'S'), key('KeyD', 'D')]));
+          wrap.appendChild(g2);
+        }
+        b.appendChild(wrap);
+        if (ctx.get('space')) b.appendChild(row([key('Space', '━━', (s * 3 + 8) * (L === 'both' ? 2 : 1) + (L === 'both' ? 12 : 0))]));
+      }
+      ctx.on('tick', function () {
+        var sig = ctx.get('layout') + ctx.get('space') + ctx.get('size');
+        if (sig !== built) { built = sig; build(); }
+        var col = ctx.get('color');
+        Object.keys(keys).forEach(function (code) {
+          var on = !!O().keys[code];
+          keys[code].forEach(function (el) {
+            el.style.background = on ? col : 'rgba(12,14,22,.62)';
+            el.style.transform = on ? 'scale(.94)' : 'none';
+            el.style.color = on ? '#fff' : 'var(--ovo-hud-text)';
+          });
+        });
+      });
+    }
+  });
+
+  // --- FPS ------------------------------------------------------------------------------
+  M.register({
+    id: 'fps', name: 'FPS', category: CAT,
+    description: 'Frames per second, with an optional mini graph.',
+    hudPos: { x: 92, y: 1 },
+    settings: { graph: { type: 'toggle', label: 'Show graph', default: true } },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var frames = 0, acc = 0, fps = 0, hist = [];
+      var cv = document.createElement('canvas'); cv.width = 80; cv.height = 22; cv.style.cssText = 'display:block;margin-top:3px';
+      var txt = document.createElement('div'); txt.className = 'mono';
+      hud.body.appendChild(txt); hud.body.appendChild(cv);
+      ctx.on('tick', function (dt) {
+        frames++; acc += dt;
+        if (acc >= 0.25) {
+          fps = Math.round(frames / acc); frames = 0; acc = 0;
+          hist.push(fps); if (hist.length > 40) hist.shift();
+          txt.innerHTML = '<b class="acc">' + fps + '</b> <span class="dim">FPS</span>';
+          cv.style.display = ctx.get('graph') ? 'block' : 'none';
+          if (ctx.get('graph')) {
+            var g = cv.getContext('2d'); g.clearRect(0, 0, 80, 22);
+            var mx = Math.max.apply(null, hist.concat([60]));
+            g.strokeStyle = getComputedStyle(M.hudLayer()).getPropertyValue('--ovo-accent') || '#7c5cff'; g.lineWidth = 1.5;
+            g.beginPath();
+            hist.forEach(function (v, i) { var x = i * 2, y = 21 - v / mx * 20; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+            g.stroke();
+          }
+        }
+      });
+    }
+  });
+
+  // --- Velocity / coordinates -------------------------------------------------------------
+  M.register({
+    id: 'velocity', name: 'Speed & Position', category: CAT,
+    description: 'Live speed, velocity and coordinates.',
+    hudPos: { x: 1, y: 45 },
+    settings: {
+      speed: { type: 'toggle', label: 'Speed', default: true },
+      vel: { type: 'toggle', label: 'Velocity X / Y', default: true },
+      pos: { type: 'toggle', label: 'Coordinates', default: true },
+      floor: { type: 'toggle', label: 'On ground / in air', default: true }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var top = 0;
+      ctx.on('tick', function () {
+        var o = O(), p = o && o.player(), b = o && o.platform();
+        if (!p || !b) { hud.body.innerHTML = '<span class="dim">Not in a level</span>'; return; }
+        var sp = Math.round(Math.hypot(b.dx, b.dy));
+        top = Math.max(top * 0.995, sp);
+        var lines = [];
+        if (ctx.get('speed')) lines.push('<b class="acc mono" style="font-size:18px">' + sp + '</b> <span class="dim">px/s</span>');
+        if (ctx.get('vel')) lines.push('<span class="dim">vel</span> <span class="mono">' + Math.round(b.dx) + ', ' + Math.round(b.dy) + '</span>');
+        if (ctx.get('pos')) lines.push('<span class="dim">pos</span> <span class="mono">' + Math.round(p.x) + ', ' + Math.round(p.y) + '</span>');
+        if (ctx.get('floor')) lines.push('<span class="dim">' + (o.onFloor() ? 'on ground' : 'in air') + '</span>');
+        hud.body.innerHTML = lines.join('<br>');
+      });
+    }
+  });
+
+  // --- Module list (ArrayList) -----------------------------------------------------------------
+  M.register({
+    id: 'module-list', name: 'Module List', category: CAT, enabledByDefault: true,
+    description: 'The classic client list of every enabled module, in the corner.',
+    hudPos: { x: 82, y: 8 },
+    settings: {
+      hideHud: { type: 'toggle', label: 'Hide HUD modules', default: true },
+      sort: { type: 'select', label: 'Sort', default: 'length', options: [{ value: 'length', label: 'Longest first' }, { value: 'alpha', label: 'A → Z' }] },
+      rainbow: { type: 'toggle', label: 'Rainbow colors', default: false },
+      align: { type: 'select', label: 'Align', default: 'right', options: [{ value: 'right', label: 'Right' }, { value: 'left', label: 'Left' }] },
+      bars: { type: 'toggle', label: 'Side bar', default: true },
+      bg: { type: 'slider', label: 'Background', default: 0.55, min: 0, max: 1, step: 0.05 }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud({ bare: true });
+      var meas = document.createElement('canvas').getContext('2d');
+      meas.font = '700 13px "Segoe UI",system-ui,sans-serif';
+      ctx.on('tick', function () {
+        var list = M.list().filter(function (m) { return m.enabled && m.id !== 'module-list' && !(ctx.get('hideHud') && m.category === 'HUD'); });
+        if (ctx.get('sort') === 'alpha') list.sort(function (a, b) { return a.name.localeCompare(b.name); });
+        else list.sort(function (a, b) { return meas.measureText(b.name).width - meas.measureText(a.name).width; });
+        var right = ctx.get('align') === 'right', t = performance.now() / 20, bg = ctx.get('bg');
+        var html = '<div style="display:flex;flex-direction:column;align-items:' + (right ? 'flex-end' : 'flex-start') + '">';
+        list.forEach(function (m, i) {
+          var col = ctx.get('rainbow') ? 'hsl(' + ((t + i * 18) % 360) + ',90%,65%)' : 'var(--ovo-accent)';
+          var bar = ctx.get('bars') ? 'border-' + (right ? 'right' : 'left') + ':3px solid ' + col + ';' : '';
+          html += '<div style="background:rgba(10,12,20,' + bg + ');' + bar + 'padding:2px 8px;font-weight:700;font-size:13px;color:' + col + ';text-shadow:0 1px 6px rgba(0,0,0,.5)">' + esc(m.name) + '</div>';
+        });
+        html += '</div>';
+        if (hud.body.innerHTML !== html) hud.body.innerHTML = html;
+      });
+    }
+  });
+
+  // --- Watermark ---------------------------------------------------------------------------------
+  M.register({
+    id: 'watermark', name: 'Watermark', category: CAT, enabledByDefault: true,
+    description: 'Client logo with optional FPS and time.',
+    hudPos: { x: 1, y: 1 },
+    settings: {
+      text: { type: 'text', label: 'Text', default: 'OvO Client' },
+      fps: { type: 'toggle', label: 'Show FPS', default: true },
+      time: { type: 'toggle', label: 'Show time', default: false },
+      version: { type: 'toggle', label: 'Show game version', default: true }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var frames = 0, acc = 0, fps = 0;
+      ctx.on('tick', function (dt) {
+        frames++; acc += dt;
+        if (acc < 0.5) return;
+        fps = Math.round(frames / acc); frames = 0; acc = 0;
+        var parts = [];
+        if (ctx.get('version') && M.game.version) parts.push('v' + esc(M.game.version));
+        if (ctx.get('fps')) parts.push(fps + ' fps');
+        if (ctx.get('time')) parts.push(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+        hud.body.innerHTML = '<span style="font-weight:900;font-size:15px;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2));-webkit-background-clip:text;background-clip:text;color:transparent">' + esc(ctx.get('text')) + '</span>' +
+          (parts.length ? ' <span class="dim" style="font-size:12px">· ' + parts.join(' · ') + '</span>' : '');
+      });
+    }
+  });
+
+  // --- Level info ------------------------------------------------------------------------------------
+  M.register({
+    id: 'level-info', name: 'Level Info', category: CAT,
+    description: 'Current level, level count and coins left.',
+    hudPos: { x: 42, y: 1 },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      ctx.on('tick', function () {
+        var o = O(); if (!o || !o.ready()) return;
+        var name = o.layoutName(), n = o.levelNumber(name), total = o.levels().length;
+        var coins = o.instances('coins').length;
+        hud.body.innerHTML = '<b>' + esc(name) + '</b>' + (n !== null ? ' <span class="dim">/ ' + total + '</span>' : '') +
+          (n !== null ? '<br><span class="dim">Coins left</span> <b class="acc">' + coins + '</b>' : '');
+      });
+    }
+  });
+
+  // --- Death counter --------------------------------------------------------------------------------
+  M.register({
+    id: 'deaths', name: 'Death Counter', category: CAT,
+    description: 'Counts deaths this level, this session and all-time.',
+    hudPos: { x: 1, y: 58 },
+    settings: {
+      reset: { type: 'button', label: 'All-time deaths', default: 'Reset to 0', onClick: function (ctx) { ctx.data().total = 0; ctx.saveData(); ctx.notify('Death counter reset'); } }
+    },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var data = ctx.data(); data.total = data.total || 0;
+      var level = 0, session = 0;
+      ctx.on('layoutChanged', function () { level = 0; });
+      ctx.on('respawn', function () { level++; session++; data.total++; ctx.saveData(); });
+      ctx.on('tick', function () {
+        hud.body.innerHTML = '☠ <b class="acc">' + level + '</b> <span class="dim">this level · ' + session + ' session · ' + data.total + ' all-time</span>';
+      });
+    }
+  });
+
+  // --- Session stats --------------------------------------------------------------------------------
+  M.register({
+    id: 'session', name: 'Session Stats', category: CAT,
+    description: 'Play time, levels finished, deaths, jumps and distance this session.',
+    hudPos: { x: 80, y: 70 },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      var t0 = performance.now(), done = 0, deaths = 0, jumps = 0, dist = 0, last = null, wasFloor = true;
+      ctx.on('levelComplete', function () { done++; });
+      ctx.on('respawn', function () { deaths++; last = null; });
+      ctx.onCleanup(O().onAfterTick(function () {
+        var o = O(), p = o.player(), b = o.platform(); if (!p || !b) return;
+        if (last) { var d = Math.hypot(p.x - last.x, p.y - last.y); if (d < 400) dist += d; }
+        last = { x: p.x, y: p.y };
+        var fl = o.onFloor();
+        if (wasFloor && !fl && b.dy < 0) jumps++;
+        wasFloor = fl;
+      }));
+      ctx.on('tick', function () {
+        var s = (performance.now() - t0) / 1000;
+        hud.body.innerHTML = '<div style="font-size:11px;font-weight:800;letter-spacing:.08em" class="acc">SESSION</div>' +
+          '<span class="dim">Time</span> <b class="mono">' + fmtTime(s, 0) + '</b><br>' +
+          '<span class="dim">Levels</span> <b>' + done + '</b> &nbsp;<span class="dim">Deaths</span> <b>' + deaths + '</b><br>' +
+          '<span class="dim">Jumps</span> <b>' + jumps + '</b> &nbsp;<span class="dim">Distance</span> <b>' + Math.round(dist / 100) + 'm</b>';
+      });
+    }
+  });
+
+  // --- Clock --------------------------------------------------------------------------------------------
+  M.register({
+    id: 'clock', name: 'Clock', category: CAT,
+    description: 'Real-world time on screen.',
+    hudPos: { x: 92, y: 92 },
+    settings: { h24: { type: 'toggle', label: '24-hour time', default: false }, seconds: { type: 'toggle', label: 'Seconds', default: false } },
+    onEnable: function (ctx) {
+      var hud = ctx.createHud();
+      ctx.on('tick', function () {
+        var opts = { hour: ctx.get('h24') ? '2-digit' : 'numeric', minute: '2-digit', hour12: !ctx.get('h24') };
+        if (ctx.get('seconds')) opts.second = '2-digit';
+        var s = new Date().toLocaleTimeString([], opts);
+        if (hud.body.textContent !== s) hud.body.innerHTML = '<b class="mono">' + s + '</b>';
+      });
+    }
+  });
+})();
+
+})();
+
+// ----- mods/misc.js -----
+;(function(){
+// OvO Client - Misc modules
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Misc';
+
+  M.register({
+    id: 'panic', name: 'Panic Button', category: CAT, kind: 'action', keybind: 'End',
+    description: 'Instantly turns every module off.',
+    onRun: function () { M.disableAll(); M.notify('Panic', 'All modules turned off', 'off'); }
+  });
+
+  M.register({
+    id: 'pause', name: 'Freeze Game', category: CAT, keybind: '',
+    description: 'Freezes the whole game in place (time stops). Turn off to continue.',
+    onEnable: function (ctx) {
+      ctx.onCleanup(O().onBeforeTick(function (rt) { O().override(rt, 'timescale', 0); }));
+    },
+    onDisable: function () { var rt = O().rt(); if (rt) { O().unset(rt, 'timescale'); if (rt.timescale === 0) rt.timescale = 1; } }
+  });
+
+  M.register({
+    id: 'fullscreen', name: 'Fullscreen', category: CAT, kind: 'action', keybind: '',
+    description: 'Toggles fullscreen for the game page.',
+    onRun: function () {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+    }
+  });
+
+  M.register({
+    id: 'tab-title', name: 'Tab Title', category: CAT,
+    description: 'Shows your level and timer in the browser tab.',
+    onEnable: function (ctx) {
+      var orig = document.title, acc = 0;
+      ctx.on('tick', function (dt) {
+        acc += dt; if (acc < 0.2) return; acc = 0;
+        var o = O(); if (!o || !o.ready()) return;
+        var n = o.levelNumber();
+        document.title = n !== null ? 'L' + n + ' · ' + o.levelTime().toFixed(1) + 's · OvO' : orig;
+      });
+      ctx.onCleanup(function () { document.title = orig; });
+    }
+  });
+
+  M.register({
+    id: 'hide-cursor', name: 'Hide Cursor', category: CAT,
+    description: 'Hides the mouse pointer over the game.',
+    onEnable: function (ctx) {
+      var cv = O().canvas();
+      if (!cv) return;
+      var prev = cv.style.cursor;
+      cv.style.cursor = 'none';
+      ctx.onCleanup(function () { cv.style.cursor = prev; });
+    }
+  });
+
+  M.register({
+    id: 'focus-mode', name: 'Focus Mode', category: CAT,
+    description: 'Hides the page around the game and stretches it to fill the window.',
+    onEnable: function (ctx) {
+      var st = document.createElement('style');
+      st.setAttribute('data-ovo-ui', '');
+      st.textContent = 'body{background:#000!important;overflow:hidden!important}body>*:not(#c2canvasdiv):not([data-ovo-ui]):not(#ovo-client-host):not(#ovo-hud-layer):not(script):not(style){visibility:hidden!important}';
+      ctx.addElement(st, document.head);
+      window.dispatchEvent(new Event('resize'));
+      ctx.onCleanup(function () { setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 0); });
+    }
+  });
+})();
 
 })();
 

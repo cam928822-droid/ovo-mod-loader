@@ -14,11 +14,11 @@ const matches = JSON.parse(read('userscript/matches.json')).match || [];
 
 const header = [
   '// ==UserScript==',
-  '// @name         OvO Mod Loader',
+  '// @name         OvO Client (OvO Mod Loader)',
   '// @namespace    ' + (pkg.homepage || 'ovo-mod-loader'),
   ...(pkg.userscriptUrl ? [`// @updateURL    ${pkg.userscriptUrl}`, `// @downloadURL  ${pkg.userscriptUrl}`] : []),
   `// @version      ${pkg.version}`,
-  '// @description  Mod menu and mod loader for OvO. Press ` in game to open it.',
+  '// @description  OvO Client: a full mod menu with 60+ modules for OvO. Press ` in game to open it.',
   '// @author       ' + (pkg.author || 'OvO Mod Loader contributors'),
   ...matches.map((m) => `// @match        ${m}`),
   '// @run-at       document-idle',
@@ -31,7 +31,8 @@ const header = [
 
 const parts = [
   ['src/ovo-mods.js', read('src/ovo-mods.js')],
-  ['src/menu.js', read('src/menu.js')],
+  ['src/ovo-api.js', read('src/ovo-api.js')],
+  ['src/client.js', read('src/client.js')],
   ...modList
     .filter((m) => !/^(https?:)?\/\//.test(m)) // URL mods can't be bundled
     .map((m) => [`mods/${m}`, read(`mods/${m}`)])

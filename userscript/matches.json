@@ -1,6 +1,7 @@
 {
-  "_comment": "Pages the userscript runs on. Add the address of any page where you play OvO, then run `npm run build`. Your own launcher is included so the userscript and launcher don't load the loader twice (the loader skips itself if it's already there).",
+  "_comment": "Pages the userscript runs on. Add the address of any page where you play OvO, then run `npm run build`.",
   "match": [
+    "*://arjun99ab.github.io/ovo/*/*",
     "*://*.dedragames.com/*",
     "*://dedragames.com/*",
     "*://*.coolmathgames.com/0-ovo*",
