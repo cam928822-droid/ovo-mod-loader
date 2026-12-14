@@ -13,73 +13,87 @@
     return function () { s = (s + 0x6D2B79F5) >>> 0; var t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   }
 
-  // --- jump physics (OvO 1.4.x: jump 650, gravity 1500, run 330) -----------------
-  var JUMP = 650, G = 1500, RUN = 330;
-  /** Furthest horizontal gap you can clear while rising `rise` px (landing on the way down). */
-  function reach(rise) {
+  // --- jump physics (OvO 1.4.x: jump 650, gravity 1500, run 330, accel 1500) ------
+  var JUMP = 650, G = 1500, RUN = 330, ACC = 1500;
+  /** Horizontal distance covered in t seconds, starting at speed v0 and accelerating to RUN. */
+  function airDist(v0, t) {
+    var tf = (RUN - v0) / ACC;
+    if (t <= tf) return v0 * t + 0.5 * ACC * t * t;
+    return v0 * tf + 0.5 * ACC * tf * tf + RUN * (t - tf);
+  }
+  /** Speed you can build up running across `runup` px. */
+  function takeoff(runup) { return Math.min(RUN, Math.sqrt(2 * ACC * Math.max(0, runup))); }
+  /** Furthest gap you can clear while rising `rise` px, after `runup` px of run-up. */
+  function reach(rise, runup) {
     var disc = JUMP * JUMP - 2 * G * rise;
     if (disc <= 0) return 0;
-    var t = (JUMP + Math.sqrt(disc)) / G;
-    return RUN * t - 34;
+    return airDist(takeoff(runup), (JUMP + Math.sqrt(disc)) / G) - 34;
   }
   /** Minimum gap so your head doesn't hit the next solid platform while rising. */
-  function headroom(rise) {
+  function headroom(rise, runup) {
     var disc = JUMP * JUMP - 2 * G * (rise + 70);
     if (disc <= 0) return 9999;
-    return RUN * (JUMP - Math.sqrt(disc)) / G + 20;
+    return airDist(takeoff(runup), (JUMP - Math.sqrt(disc)) / G) + 20;
   }
 
   /**
    * Builds a route of platforms going up.
    * cfg: steps, seed, rise [min,max], width [min,max], gapFactor [min,max] of max reach,
-   *      spikeChance, thruChance, wander (how far the tower drifts sideways), gemEvery, checkEvery
+   *      spikeChance, midSpikes, thruChance, wander (how far the tower drifts sideways), gemEvery, checkEvery
    */
   function generate(cfg) {
     var r = rng(cfg.seed), pieces = [], route = [], gems = [];
-    var x = -cfg.width[1] / 2, y = 0, w = 260, dir = 1;
+    var x = -500, y = 0, w = 1000, dir = 1;
     pieces.push({ t: 'solid', x: -500, y: 0, w: 1000, h: 12 });
-    route.push({ x: -500, y: 0, w: 1000 });
+    route.push({ x: -500, y: 0, w: 1000, dir: 1 });
     for (var i = 0; i < cfg.steps; i++) {
       var rise = cfg.rise[0] + r() * (cfg.rise[1] - cfg.rise[0]);
       var nw = Math.round(cfg.width[0] + r() * (cfg.width[1] - cfg.width[0]));
       var thru = r() < cfg.thruChance;
-      var maxGap = reach(rise);
-      var minGap = thru ? 20 : Math.min(maxGap * 0.8, headroom(rise));
-      var gap = Math.max(minGap, maxGap * (cfg.gapFactor[0] + r() * (cfg.gapFactor[1] - cfg.gapFactor[0])));
-      gap = Math.min(gap, maxGap);
       if (r() < 0.25 || (dir > 0 && x > cfg.wander) || (dir < 0 && x < -cfg.wander)) dir = -dir;
+      var runup = Math.min(w / 2, 400);
+      var maxGap = reach(rise, runup);
+      var minGap = thru ? 24 : Math.min(maxGap * 0.85, headroom(rise, runup));
+      var gap = Math.max(minGap, maxGap * (cfg.gapFactor[0] + r() * (cfg.gapFactor[1] - cfg.gapFactor[0])));
+      gap = Math.max(10, Math.min(gap, maxGap));
+      route[route.length - 1].out = dir;
       var nx = dir > 0 ? x + w + gap : x - gap - nw;
       var ny = y - rise;
       pieces.push({ t: thru ? 'jumpthrough' : 'solid', x: nx, y: ny, w: nw, h: thru ? 8 : 12 });
-      route.push({ x: nx, y: ny, w: nw, i: i + 1 });
-      // spikes: only on wide enough platforms, never where you land
-      if (nw >= 150 && r() < cfg.spikeChance) {
-        var far = dir > 0 ? nx + nw - 16 : nx + 16;
-        pieces.push({ t: 'spike', x: far, y: ny - 16, w: 32, h: 32 });
-        if (nw >= 220 && r() < cfg.spikeChance) pieces.push({ t: 'spike', x: far - dir * 32, y: ny - 16, w: 32, h: 32 });
-      }
+      route.push({ x: nx, y: ny, w: nw, i: i + 1, dir: dir });
       if (cfg.gemEvery && (i + 1) % cfg.gemEvery === 0) gems.push({ x: nx + nw / 2, y: ny - 110 });
       x = nx; y = ny; w = nw;
     }
+    // Spikes, placed once we know which way you leave each platform:
+    //  - on the far edge only when the route turns back (punishes overshooting, never blocks the takeoff)
+    //  - in the middle of wide platforms (hop over it) when midSpikes is on
+    for (var k = 1; k < route.length - 1; k++) {
+      var pl = route[k], come = pl.dir, go = pl.out;
+      if (go === -come && pl.w >= 80 && r() < cfg.spikeChance) {
+        var fx = come > 0 ? pl.x + pl.w - 16 : pl.x + 16;
+        pieces.push({ t: 'spike', x: fx, y: pl.y - 16, w: 32, h: 32 });
+      } else if (cfg.midSpikes && go === come && pl.w >= 200 && r() < cfg.spikeChance) {
+        pieces.push({ t: 'spike', x: pl.x + pl.w / 2, y: pl.y - 16, w: 32, h: 32 });
+      }
+    }
     var top = route[route.length - 1];
-    pieces.push({ t: 'solid', x: top.x - 140, y: top.y - 150, w: top.w + 280, h: 12, roof: true });
     route.goal = { x: top.x + top.w / 2, y: top.y - 60 };
-    return { pieces: pieces.filter(function (p) { return !p.roof; }), route: route, gems: gems, goal: route.goal, height: -top.y, checkEvery: cfg.checkEvery };
+    return { pieces: pieces, route: route, gems: gems, goal: route.goal, height: -top.y, checkEvery: cfg.checkEvery };
   }
 
   var MAPS = {
     'map-sky-stairs': { name: 'Only Up: Sky Stairs', diff: 'Easy', color: '#3ee08f',
       desc: 'A gentle zig-zag staircase into the clouds. Wide platforms, no spikes.',
-      cfg: { seed: 1101, steps: 40, rise: [70, 95], width: [150, 230], gapFactor: [0.3, 0.55], spikeChance: 0, thruChance: 0.35, wander: 500, gemEvery: 5, checkEvery: 10 } },
+      cfg: { seed: 1101, steps: 40, rise: [70, 95], width: [150, 230], gapFactor: [0.3, 0.55], spikeChance: 0, midSpikes: false, thruChance: 0.35, wander: 500, gemEvery: 5, checkEvery: 10 } },
     'map-spike-spire': { name: 'Only Up: Spike Spire', diff: 'Medium', color: '#ffd166',
       desc: 'Narrower ledges with spikes guarding the edges. Watch your landings.',
-      cfg: { seed: 2207, steps: 55, rise: [80, 108], width: [90, 200], gapFactor: [0.45, 0.7], spikeChance: 0.45, thruChance: 0.2, wander: 650, gemEvery: 6, checkEvery: 12 } },
+      cfg: { seed: 2207, steps: 55, rise: [80, 108], width: [90, 210], gapFactor: [0.45, 0.7], spikeChance: 0.6, midSpikes: false, thruChance: 0.2, wander: 650, gemEvery: 6, checkEvery: 12 } },
     'map-floating-isles': { name: 'Only Up: Floating Isles', diff: 'Hard', color: '#ff9f43',
       desc: 'Tiny floating islands with big gaps between them. One slip and you fall a long way.',
-      cfg: { seed: 3313, steps: 65, rise: [85, 115], width: [44, 110], gapFactor: [0.6, 0.82], spikeChance: 0.2, thruChance: 0.3, wander: 800, gemEvery: 8, checkEvery: 15 } },
+      cfg: { seed: 3313, steps: 65, rise: [85, 115], width: [48, 120], gapFactor: [0.58, 0.8], spikeChance: 0.5, midSpikes: false, thruChance: 0.3, wander: 800, gemEvery: 8, checkEvery: 15 } },
     'map-chaos-tower': { name: 'Only Up: Chaos Tower', diff: 'Expert', color: '#ff4d6d',
       desc: 'Pixel-tight jumps, near-max heights and spike traps. Only for the best.',
-      cfg: { seed: 4421, steps: 80, rise: [95, 122], width: [36, 170], gapFactor: [0.72, 0.92], spikeChance: 0.6, thruChance: 0.15, wander: 900, gemEvery: 10, checkEvery: 20 } }
+      cfg: { seed: 4421, steps: 80, rise: [92, 118], width: [40, 240], gapFactor: [0.68, 0.88], spikeChance: 0.6, midSpikes: true, thruChance: 0.15, wander: 900, gemEvery: 10, checkEvery: 20 } }
   };
   Object.keys(MAPS).forEach(function (id) { MAPS[id].data = generate(MAPS[id].cfg); });
 
