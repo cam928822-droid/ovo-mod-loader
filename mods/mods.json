@@ -6,6 +6,11 @@
     "world.js",
     "render.js",
     "hud.js",
+    "glitch.js",
+    "fun.js",
+    "effects.js",
+    "challenges.js",
+    "maps.js",
     "misc.js"
   ]
 }

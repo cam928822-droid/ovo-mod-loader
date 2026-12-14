@@ -347,6 +347,17 @@
         return origDraw.apply(this, arguments);
       };
     });
+    // Catch every level change, including OvO's own restart after a death
+    // (it keeps the same player object, so watching the player isn't enough).
+    if (typeof rt.doChangeLayout === 'function') {
+      var origChange = rt.doChangeLayout;
+      rt.doChangeLayout = function (to) {
+        var from = rt.running_layout ? rt.running_layout.name : null;
+        var r = origChange.apply(this, arguments);
+        if (to && from === to.name) pendingRestart = true;
+        return r;
+      };
+    }
     hookedRt = rt;
     M.emit('ovoReady', rt);
     return true;
@@ -356,7 +367,7 @@
   // ---------------------------------------------------------------------------
   // Level events: layoutChanged, levelStart, respawn, levelComplete
   // ---------------------------------------------------------------------------
-  var lastLayout = null, lastPlayerUid = null, lastBeat = 0, levelStartTime = 0, completedThisLevel = false;
+  var lastLayout = null, lastPlayerUid = null, lastBeat = 0, levelStartTime = 0, completedThisLevel = false, pendingRestart = false;
   api.levelTime = function () { return levelStartTime ? (performance.now() - levelStartTime) / 1000 : 0; };
 
   function watch() {
@@ -376,7 +387,8 @@
       levelStartTime = performance.now();
       M.emit('layoutChanged', name, prev);
       if (api.levelNumber(name) !== null) M.emit('levelStart', name, { restart: false });
-    } else if (uid !== null && uid !== lastPlayerUid) {
+    } else if (pendingRestart || (uid !== null && uid !== lastPlayerUid)) {
+      pendingRestart = false;
       lastPlayerUid = uid;
       levelStartTime = performance.now();
       M.emit('respawn', name);
@@ -486,6 +498,103 @@
     if (css) transforms[owner] = css; else delete transforms[owner];
     var cv = api.canvas();
     if (cv) cv.style.transform = Object.keys(transforms).map(function (k) { return transforms[k]; }).join(' ');
+  };
+
+  // ---------------------------------------------------------------------------
+  // Spawning, collisions, fake input, player state
+  // ---------------------------------------------------------------------------
+
+  /** Pick the best type for an image name: one the game's "pin" logic won't move. */
+  api.spawnType = function (tex) {
+    var list = api.typesByTex([tex]);
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i].behaviors || [];
+      if (!b.some(function (x) { return x.name === 'SkymenPin'; })) return list[i];
+    }
+    return list[0] || null;
+  };
+  /**
+   * Create an object in the player's layer. tex: 'solid', 'jumpthrough', 'spike',
+   * 'spike2', 'coin', 'jumpboost', 'endflag', 'portal', 'gravityzone'...
+   * Spawned objects vanish when the level restarts.
+   */
+  api.spawn = function (tex, x, y, w, h, angle) {
+    var rt = api.rt(), p = api.player(), t = api.spawnType(tex);
+    if (!rt || !p || !t || typeof rt.createInstance !== 'function') return null;
+    var inst = rt.createInstance(t, p.layer, x, y);
+    if (!inst) return null;
+    if (w) inst.width = w;
+    if (h) inst.height = h;
+    inst.angle = angle || 0;
+    inst.set_bbox_changed();
+    api.redraw();
+    return inst;
+  };
+  api.destroy = function (inst) {
+    var rt = api.rt();
+    try { if (rt && inst && inst.type && inst.type.instances.indexOf(inst) !== -1) rt.DestroyInstance(inst); } catch (e) { /* already gone */ }
+  };
+  api.alive = function (inst) { return !!(inst && inst.type && inst.type.instances.indexOf(inst) !== -1); };
+
+  /** Is this object overlapping any solid? */
+  api.inSolid = function (inst) { var rt = api.rt(); try { return !!(rt && inst && rt.testOverlapSolid(inst)); } catch (e) { return false; } };
+  /** Would the object overlap a solid at (x, y)? (Moves it there and back.) */
+  api.solidAt = function (inst, x, y) {
+    if (!inst) return false;
+    var ox = inst.x, oy = inst.y;
+    inst.x = x; inst.y = y; inst.set_bbox_changed();
+    var hit = api.inSolid(inst);
+    inst.x = ox; inst.y = oy; inst.set_bbox_changed();
+    return hit;
+  };
+  /** Are two objects overlapping? */
+  api.overlap = function (a, b) { var rt = api.rt(); try { return !!(rt && a && b && rt.testOverlap(a, b)); } catch (e) { return false; } };
+  /** All objects in a group that the player overlaps right now. */
+  api.touching = function (group) {
+    var p = api.player(); if (!p) return [];
+    return api.instances(group).filter(function (i) { return i !== p && api.overlap(p, i); });
+  };
+
+  var KEYCODES = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Space: 32, ShiftLeft: 16, ShiftRight: 16, Enter: 13, Escape: 27,
+    KeyA: 65, KeyD: 68, KeyS: 83, KeyW: 87, KeyZ: 90, KeyX: 88, KeyC: 67, KeyR: 82, KeyP: 80 };
+  api.keyCodeOf = function (code) {
+    if (KEYCODES[code]) return KEYCODES[code];
+    var m = /^Key([A-Z])$/.exec(code); if (m) return m[1].charCodeAt(0);
+    m = /^Digit(\d)$/.exec(code); if (m) return 48 + Number(m[1]);
+    return 0;
+  };
+  /** Press or release a key as if the player did it (the game sees it). */
+  api.fakeKey = function (code, down) {
+    var kc = api.keyCodeOf(code);
+    var e = new KeyboardEvent(down ? 'keydown' : 'keyup', { code: code, key: code, bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'keyCode', { get: function () { return kc; } });
+    Object.defineProperty(e, 'which', { get: function () { return kc; } });
+    e.__ovoFake = true;
+    document.dispatchEvent(e);
+  };
+  /** Block real keys from reaching the game. filter(e) returns true to block. Returns an un-blocker. */
+  api.blockKeys = function (filter) {
+    var h = function (e) { if (!e.__ovoFake && filter(e)) { e.stopImmediatePropagation(); e.preventDefault(); } };
+    window.addEventListener('keydown', h, true);
+    window.addEventListener('keyup', h, true);
+    return function () { window.removeEventListener('keydown', h, true); window.removeEventListener('keyup', h, true); };
+  };
+
+  var STATE_KEYS = ['dx', 'dy', 'g', 'maxspeed', 'jumpStrength', 'acc', 'dec', 'maxFall', 'doubleJumped', 'enabled'];
+  /** Snapshot of the player (position, velocity, physics). */
+  api.saveState = function () {
+    var p = api.player(), b = api.platform();
+    if (!p || !b) return null;
+    var s = { layout: api.layoutName(), x: p.x, y: p.y, t: api.levelTime() };
+    STATE_KEYS.forEach(function (k) { s[k] = b[k]; });
+    return s;
+  };
+  api.loadState = function (s) {
+    var p = api.player(), b = api.platform();
+    if (!s || !p || !b || s.layout !== api.layoutName()) return false;
+    STATE_KEYS.forEach(function (k) { if (s[k] !== undefined) b[k] = s[k]; });
+    api.setPos(p, s.x, s.y);
+    return true;
   };
 
   /** Is one of the "jump" keys held? (Up arrow, W or Space by default.) */

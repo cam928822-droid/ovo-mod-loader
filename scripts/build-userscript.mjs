@@ -32,6 +32,7 @@ const header = [
 const parts = [
   ['src/ovo-mods.js', read('src/ovo-mods.js')],
   ['src/ovo-api.js', read('src/ovo-api.js')],
+  ['src/fx.js', read('src/fx.js')],
   ['src/client.js', read('src/client.js')],
   ...modList
     .filter((m) => !/^(https?:)?\/\//.test(m)) // URL mods can't be bundled

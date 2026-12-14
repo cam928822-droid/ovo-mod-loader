@@ -58,7 +58,7 @@
     if (win.OvOMods) return; // already injected (e.g. the game navigated within the frame)
     win.__OVO_VERSION__ = version.id;
 
-    var scripts = [abs('src/ovo-mods.js'), abs('src/ovo-api.js'), abs('src/client.js')];
+    var scripts = [abs('src/ovo-mods.js'), abs('src/ovo-api.js'), abs('src/fx.js'), abs('src/client.js')];
     loadModList().then(function (modUrls) {
       var chain = Promise.resolve();
       scripts.concat(modUrls).forEach(function (src) {
