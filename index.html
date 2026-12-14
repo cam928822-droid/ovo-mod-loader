@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OvO Mod Loader</title>
+<link rel="stylesheet" href="launcher/launcher.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><div>O<span>v</span>O</div></div>
+    <div>
+      <h1>OvO Mod Loader</h1>
+      <p class="tag">Pick a version, press play, open mods with <kbd>`</kbd></p>
+    </div>
+  </div>
+  <input id="search" type="search" placeholder="Search versions…" aria-label="Search versions">
+</header>
+
+<main>
+  <div id="notice" class="notice" hidden></div>
+
+  <section aria-labelledby="versions-h">
+    <div class="section-head">
+      <h2 id="versions-h">Versions</h2>
+      <button id="add-toggle" class="ghost">+ Add version</button>
+    </div>
+
+    <form id="add-form" class="add-form" hidden>
+      <label>Version id <input name="id" required placeholder="1.4.3" pattern="[A-Za-z0-9._\-]+"></label>
+      <label>Name <input name="name" placeholder="OvO 1.4.3"></label>
+      <label class="wide">Path or URL to the game's index.html <input name="path" required placeholder="games/1.4.3/index.html"></label>
+      <div class="form-actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="add-cancel" class="ghost">Cancel</button>
+      </div>
+      <p class="hint">Versions you add here are saved in this browser. To share them with everyone who uses your repo, add them to <code>versions.json</code> instead.</p>
+    </form>
+
+    <div id="grid" class="grid" aria-live="polite"></div>
+  </section>
+
+  <section class="help" aria-labelledby="help-h">
+    <h2 id="help-h">How it works</h2>
+    <ol>
+      <li>Put a game build you have the rights to use in <code>games/&lt;version&gt;/</code> (for example <code>games/1.4.5/index.html</code>).</li>
+      <li>Click its card. The game opens with the mod loader built in.</li>
+      <li>Press <kbd>`</kbd> or the <b>⚙ Mods</b> button in the game to turn mods on and off.</li>
+    </ol>
+    <p>Writing your own mods: see <code>docs/WRITING-MODS.md</code>.</p>
+  </section>
+</main>
+
+<footer class="foot">OvO Mod Loader · fan-made, not affiliated with Dedra Games · <span id="loader-version"></span></footer>
+
+<script src="launcher/launcher.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Game builds are NOT stored in this repo. Each person puts their own copy in games/<version>/.
+games/*
+!games/README.md
+!games/sandbox/
+
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,28 @@
+{
+  "_comment": "Each entry is one button in the launcher. 'path' points at the game's index.html: a folder under games/ (recommended) or a URL. See docs/ADDING-VERSIONS.md.",
+  "versions": [
+    {
+      "id": "1.4.5",
+      "name": "OvO 1.4.5",
+      "path": "games/1.4.5/index.html",
+      "tag": "Latest"
+    },
+    {
+      "id": "1.4.4",
+      "name": "OvO 1.4.4",
+      "path": "games/1.4.4/index.html"
+    },
+    {
+      "id": "1.4",
+      "name": "OvO 1.4",
+      "path": "games/1.4/index.html"
+    },
+    {
+      "id": "sandbox",
+      "name": "Mod Sandbox",
+      "path": "games/sandbox/index.html",
+      "tag": "Test page",
+      "description": "Not OvO. A tiny test page for trying mods without a game build."
+    }
+  ]
+}

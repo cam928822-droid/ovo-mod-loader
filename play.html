@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playing OvO · OvO Mod Loader</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #e8edf4; font: 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  .bar { position: fixed; top: 0; left: 0; right: 0; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #0f141b; border-bottom: 1px solid #273140; z-index: 10; transition: transform .2s; }
+  body.hide-bar .bar { transform: translateY(-100%); }
+  .bar a, .bar button { color: #e8edf4; background: #1a212c; border: 1px solid #273140; border-radius: 7px; padding: 5px 10px; text-decoration: none; font: inherit; font-size: 13px; cursor: pointer; }
+  .bar a:hover, .bar button:hover { background: #243040; }
+  .bar .title { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar .title span { color: #8b98a9; font-weight: 500; }
+  #frame { position: fixed; top: 40px; left: 0; width: 100%; height: calc(100% - 40px); border: 0; background: #000; transition: top .2s, height .2s; }
+  body.hide-bar #frame { top: 0; height: 100%; }
+  #hot { display: none; }
+  body.hide-bar #hot { display: block; }
+  .msg { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); max-width: min(640px, 92vw); background: #2a1f0c; border: 1px solid #5c4413; color: #f3d58a; padding: 10px 14px; border-radius: 10px; z-index: 11; line-height: 1.45; }
+  .msg[hidden] { display: none; }
+  .msg button { margin-left: 8px; background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a href="index.html" title="Back to versions">← Versions</a>
+  <div class="title" id="title">Loading…</div>
+  <button id="mods-btn" title="Open the mod menu (` key)">⚙ Mods</button>
+  <button id="bar-btn" title="Hide this bar (H key while it's focused)">Hide bar</button>
+  <button id="fs-btn" title="Fullscreen">⛶</button>
+</div>
+<div class="msg" id="msg" hidden><span id="msg-text"></span><button id="msg-x" aria-label="Dismiss">×</button></div>
+<div id="hot" style="position:fixed;top:0;left:0;right:0;height:6px;z-index:12" title="Show the bar"></div>
+<iframe id="frame" title="OvO" allow="fullscreen; autoplay; gamepad" allowfullscreen></iframe>
+<script src="launcher/play.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "_comment": "Mod files the launcher loads into every version. Paths are relative to this folder. The userscript build bundles these too.",
+  "mods": [
+    "fps-counter.js"
+  ]
+}

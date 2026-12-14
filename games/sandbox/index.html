@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mod Sandbox</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #10141b; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .info { position: fixed; left: 12px; bottom: 12px; color: #8b98a9; font-size: 13px; }
+</style>
+</head>
+<body>
+<!-- Not OvO. A tiny stand-in "game" so you can test mods without a game build. -->
+<canvas id="c"></canvas>
+<div class="info">Mod Sandbox (not OvO) · arrows / WASD to move · press ` for mods</div>
+<script>
+  const c = document.getElementById('c');
+  const g = c.getContext('2d');
+  const keys = {};
+  const p = { x: 100, y: 100, vx: 0, vy: 0, size: 26 };
+  addEventListener('keydown', e => { keys[e.code] = true; });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+  function resize() { c.width = innerWidth; c.height = innerHeight; }
+  addEventListener('resize', resize); resize();
+
+  // Exposed so mods can be tested against something: window.__OVO_RUNTIME__.player
+  window.__OVO_RUNTIME__ = { player: p, speed: 420, gravity: 1600 };
+
+  let last = performance.now();
+  function loop(t) {
+    const dt = Math.min((t - last) / 1000, 0.05); last = t;
+    const rt = window.__OVO_RUNTIME__;
+    const left = !!(keys.ArrowLeft || keys.KeyA), right = !!(keys.ArrowRight || keys.KeyD);
+    const jump = keys.ArrowUp || keys.KeyW || keys.Space;
+    p.vx = (right - left) * rt.speed;
+    p.vy += rt.gravity * dt;
+    const floor = c.height - 40 - p.size;
+    if (jump && p.y >= floor) p.vy = -720;
+    p.x = Math.max(0, Math.min(c.width - p.size, p.x + p.vx * dt));
+    p.y = Math.min(floor, p.y + p.vy * dt);
+    if (p.y >= floor) p.vy = 0;
+
+    g.fillStyle = '#10141b'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#273140'; g.fillRect(0, c.height - 40, c.width, 40);
+    g.fillStyle = '#ffffff'; g.fillRect(p.x, p.y, p.size, p.size);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
