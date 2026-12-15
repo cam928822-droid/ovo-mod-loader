@@ -53,3 +53,66 @@ The user wants the map editor to build maps that feel like real OvO levels: ever
 - Editor: the player is parked far off-map while editing, so hazards don't kill them and launchers don't fire.
 - Ghost: sampled at 15 Hz, delta-encoded, capped at 5 minutes.
 - Version 0.4.0.
+
+---
+
+# Addendum (2026-12-14, user requests at 19:19 and 19:36)
+
+Approved by the user's answers in chat. The user asked for speed: "do it quick".
+
+## A. Fullscreen fix
+Root cause, confirmed live: the Fullscreen module calls `requestFullscreen()` directly and leaves `rt.fullscreen_scaling` at 0, so C2 lays the game out as a 640×640 box.
+
+Fix:
+- On every `fullscreenchange` into fullscreen, set `rt.fullscreen_scaling` to 3 (scale outer, the game's own mode) when it is 0.
+- Force `rt.setSize(innerWidth, innerHeight, true)` on the next frame.
+- Restore it on exit.
+- This must work whatever triggered the fullscreen.
+
+## B. Menu cleanup (OvO Client GUI)
+Keep the current colours and glass look.
+- **Home page:** shown when the menu opens. It has favorites, recent, and a starter row (Speed, Noclip, Fly, God Mode, Hitboxes, Speedrun Timer, Map Editor, Skins).
+- **Grouped sidebar:**
+  - Gameplay: Movement, Player, World
+  - Look: Render, Effects, HUD, Skins
+  - Play: Maps, Challenges, Fun, Items, Multiplayer
+  - Tools: Glitch, Misc
+- **Search:** always visible. It matches names, descriptions and setting labels, and Enter toggles or runs the top result.
+- **Cards:** one-line description, toggle, key chip, and a small ⚙ when there are settings. No badge pile.
+- **Settings:** a panel slides in from the right instead of replacing the grid. Each setting has a one-line help text, units where they apply, and a ↺ reset to default.
+- **Wording:** a consistency pass over every module's name, description and setting labels, done last.
+
+## C. Consistency rule (user's standing preference)
+When one part changes, update the related parts too.
+- This update: the 4 Only Up maps use the new parts.
+  - Every map: the real flag (automatic), coins instead of gems, and a start sign with the map name.
+  - Harder maps: some moving blocks and jump boosts.
+  - All jumps stay verified by the physics bot.
+- Update the Maps page, Remix, docs and What's New.
+
+## D. New OvO home screen
+- **When:** whenever the game's title/menu layout is running, show a full-screen DOM home menu in the mod's style.
+- **Look:** the real titlelogo image and big buttons, with the game blurred behind.
+- **Buttons:** Play/Continue, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods (opens OvO Client), Settings.
+- **How they work:** each uses the game's own navigation (layouts/actions) or opens the matching OvO Client page.
+- **Toggle:** a Client setting turns it off and brings back the original screen.
+
+## E. Multiplayer (our own, every version)
+- **Connection:** peer-to-peer with PeerJS, loaded at runtime from cdn.jsdelivr.net, using the PeerJS public signalling server. Star topology: the host relays.
+- **Rooms:** Create room gives a short code; Join takes a code. Each player has a name (saved) and a colour.
+- **State:** players send their level/map, position, facing and colour at 15 Hz.
+- **Drawing:** others on the same level/map are drawn as colored runners with name tags (reuse the ghost runner drawing).
+- **Race mode:** the host picks a level or map, everyone is sent there, a 3-2-1 countdown freezes everyone, then there's a finish leaderboard.
+- **Quick chat:** short messages shown as toasts.
+- **Hits:** items fire `M.emit('item:blast', {x, y, r, fx, fy})` (layer coords, force in px/s). Multiplayer forwards it to remote players within r. The receiver adds fx, fy to its own platform dx/dy. A receiver-side toggle can block hits. Nothing touches anyone's real save.
+
+## F. Items (40)
+- **Category:** new "Items" category with one "Items" module that turns the hotbar on.
+- **Controls:** the hotbar has 6 slots at the bottom of the screen. Mouse wheel or Z/C switch slots, the mouse aims, and left click or F uses the item. An Items page picks what goes in each slot.
+- **Guns (18):** pistol, shotgun (recoil boost), rocket launcher (rocket jumps), sniper, minigun, laser, freeze ray, gravity gun, portal gun, grapple gun, flamethrower, lightning gun, black-hole gun, crossbow, paint gun, bubble gun, snowball launcher, boomerang.
+- **Explosives (5):** grenade, sticky bomb, dynamite, mine, nuke.
+- **Movement (7):** jetpack, glider, spring shoes, teleport pearl, balloon, umbrella, human cannon.
+- **Builders (4):** block placer, bridge builder, trampoline placer, eraser gun.
+- **Melee and fun (6):** sword, hammer, lightsaber, rubber chicken, banana peel, confetti cannon.
+- **Effects on the level:** guns and explosives can destroy spike/solid instances, which come back on restart (native). Items push the player through platform dx/dy. Hits on friends go through item:blast.
+- **Mouse:** while the hotbar is on, mouse clicks on the game area are used by items. The menus are unaffected.

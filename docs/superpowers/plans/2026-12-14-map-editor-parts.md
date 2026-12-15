@@ -100,3 +100,55 @@
 - [ ] Bump to 0.4.0 and write the docs.
 - [ ] Run `npm run build` and `node --check` on the bundles.
 - [ ] Commit, push, then live-load from the raw commit and smoke-test the editor.
+
+---
+## Added tasks (user requests 19:19 / 19:36, spec Addendum A–F)
+
+### Task 8: Fullscreen fix + menu cleanup (Addendum A, B minus the wording pass)
+**Files:** `src/ovo-api.js` or `mods/misc.js` (fullscreen hook), `src/client.js`.
+- [ ] Live check: simulate fullscreen as in the spec (define `document.webkitIsFullScreen`, fire `fullscreenchange`). The canvas must become window-sized, not 640×640.
+- [ ] Menu shows:
+  - the Home page with a starter row
+  - grouped sidebar headers
+  - search matching a setting label (e.g. "gravity")
+  - Enter toggling the top result
+  - cards with one-line descriptions and ⚙
+  - the settings panel with help text and ↺ reset
+- [ ] Old stored favorites, recent and keybinds keep working.
+
+### Task 9: OvO home screen (Addendum D)
+**Files:** create `mods/home.js` (add to mods.json).
+- [ ] Live check:
+  - The home overlay appears on the title layout and hides in levels.
+  - Each button lands on the right layout or page.
+  - The Client setting turns it off.
+
+### Task 10: Multiplayer (Addendum E)
+**Files:** create `mods/multiplayer.js` (add to mods.json).
+- Produces `M.mp = { connected(), players(), room(), send(type,data) }`.
+- Consumes the `item:blast` event and the ghost-runner drawing (copy or shared helper).
+- [ ] Live check with two tabs on the same page:
+  - Create in A, join in B, and each sees the other's position within 0.2 s.
+  - Race countdown starts both.
+  - A blast from A knocks B.
+  - Leaving cleans up.
+
+### Task 11: Items (Addendum F)
+**Files:** create `mods/items.js` (core: hotbar, aiming, projectiles, Items page, event) and `mods/items-list.js` (the 40 item definitions). Add both to mods.json.
+- [ ] Live check (stepped runtime):
+  - Each item's use runs without errors.
+  - The rocket launcher boosts the player.
+  - The eraser and explosives destroy a spike/solid.
+  - The block placer spawns a solid.
+  - `item:blast` is emitted.
+  - The hotbar switches with the wheel and Z/C.
+
+### Task 12: Only Up maps upgrade (Addendum C)
+**Files:** `mods/maps.js` (generator).
+- [ ] The generator emits coins instead of gems, a start sign, and, for Floating Isles and Chaos Tower, a few movers and jump boosts placed so the bot route still passes.
+- [ ] Re-run the physics bot on all 4 maps: 100% of jumps pass.
+
+### Task 13: Wording and consistency pass (Addendum B wording, C)
+**Files:** all `mods/*.js` names, descriptions and labels; `README.md`, `HOW-TO-USE.md`, `CHANGELOG.md`.
+- [ ] One style: Title Case names; descriptions as one sentence in the present tense; setting labels with units.
+- [ ] Verify with `node --check` and a load test with 0 errors.
