@@ -337,7 +337,7 @@
       if (!e.dead && e.age >= e.life) endEnt(e, 'time');
     }
     ents = ents.filter(function (e) { return !e.dead; });
-    if (ents.length > 300) ents.splice(0, ents.length - 300);
+    if (ents.length > 300) { var cut = ents.splice(0, ents.length - 300); cut.forEach(function (e) { if (e.onEnd) endEnt(e, 'trim'); else e.dead = true; }); }
   }
 
   function drawEnts(g, info) {
@@ -413,7 +413,7 @@
 
   function reset() {
     ents.forEach(function (e) { e.dead = true; });
-    ents = []; placed = []; frozen = []; istate = {}; cd = {}; geo = null;
+    ents = []; placed = []; frozen = []; istate = {}; geo = null; down = false; fHeld = false;
     items.list().forEach(function (d) { if (d.reset) { try { d.reset(A); } catch (e) { /* ignore */ } } });
   }
   function releaseAll() {
@@ -532,9 +532,9 @@
   // ---------------------------------------------------------------------------
   M.register({
     id: 'items', name: 'Items', category: 'Items',
-    description: 'A 6-slot hotbar of 40 weapons and gadgets. Wheel or Z/C switch, aim with the mouse, click or F to use.',
+    description: 'A 6-slot hotbar of 40 weapons and gadgets. Wheel or Z/X switch, aim with the mouse, click or E to use.',
     onEnable: function (ctx) {
-      on = true; time = 0; reset(); store();
+      on = true; time = 0; cd = {}; reset(); store();
       buildBar(); barDirty = true;
       ctx.onCleanup(O().onAfterTick(afterTick));
       ctx.onCleanup(O().onBeforeTick(beforeTick));
@@ -559,15 +559,15 @@
       ctx.listen(window, 'keydown', function (e) {
         if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.code === 'KeyZ' && !e.repeat) items.select(store().sel - 1);
-        else if (e.code === 'KeyC' && !e.repeat) items.select(store().sel + 1);
-        else if (e.code === 'KeyF') {
+        else if (e.code === 'KeyX' && !e.repeat) items.select(store().sel + 1);
+        else if (e.code === 'KeyE') {
           if (e.repeat) return;
           fHeld = true;
           var def = items.selected();
           if (def && !def.auto) items.use(def);
         }
       }, true);
-      ctx.listen(window, 'keyup', function (e) { if (e.code === 'KeyF') fHeld = false; }, true);
+      ctx.listen(window, 'keyup', function (e) { if (e.code === 'KeyE') fHeld = false; }, true);
       ctx.onCleanup(function () { on = false; down = false; fHeld = false; releaseAll(); selDef = null; reset(); if (barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl); barEl = null; barSlots = []; });
     }
   });
@@ -587,7 +587,7 @@
     }
     var wrap = h('div', { class: 'sect' }, [
       h('h4', { text: 'Hotbar' }),
-      h('div', { class: 'hint', text: 'Turn on the Items module above, then: mouse wheel or Z / C switch slot, aim with the mouse, click or F uses it (hold for automatic items). Pick a slot, then click an item to put it there.' }),
+      h('div', { class: 'hint', text: 'Turn on the Items module above, then: mouse wheel or Z / X switch slot, aim with the mouse, click or E uses it (hold for automatic items). Pick a slot, then click an item to put it there.' }),
       slotRow
     ]);
     GROUPS.forEach(function (gname) {
