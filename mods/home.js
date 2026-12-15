@@ -149,7 +149,7 @@
         var o = O();
         if (!o || !o.ready()) return false;
         if (o.layoutName() !== TITLE) return false;
-        if (hubOpen() || clientOpen()) return false;
+        if (hubOpen() || clientOpen() || (M.gameui && M.gameui.isOpen && M.gameui.isOpen())) return false;
         if (M.maps && M.maps.editor && M.maps.editor.isOpen && M.maps.editor.isOpen()) return false;
         return true;
       }
@@ -171,7 +171,7 @@
       ctx.onCleanup(function () { clearInterval(iv); });
 
       ctx.listen(window, 'keydown', function (e) {
-        if (!shown) return;
+        if (!shown || (M.gameui && M.gameui.isOpen && M.gameui.isOpen())) return;
         var k = e.key;
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' '].indexOf(k) === -1) return;
         var t = e.target;

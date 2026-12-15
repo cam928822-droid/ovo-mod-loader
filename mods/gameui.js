@@ -330,7 +330,7 @@
       buildPause();
       applyVolumes();
 
-      var api = { openLevels: openLevels, openOptions: openOptions, pause: function () { setPaused(true); }, resume: function () { setPaused(false); }, isPaused: function () { return paused; }, closeScreens: closeScreen };
+      var api = { openLevels: openLevels, openOptions: openOptions, pause: function () { setPaused(true); }, resume: function () { setPaused(false); }, isPaused: function () { return paused; }, isOpen: function () { return !!screen || (paused && !!pauseRoot && pauseRoot.style.display !== 'none'); }, closeScreens: closeScreen };
       M.gameui = api;
       ctx.onCleanup(function () {
         if (M.gameui === api) M.gameui = null;
