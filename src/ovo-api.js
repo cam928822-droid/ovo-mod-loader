@@ -328,59 +328,84 @@
   api.onAfterTick = function (fn) { after.push(fn); return function () { var i = after.indexOf(fn); if (i >= 0) after.splice(i, 1); }; };
 
   var hookedRt = null;
+  // Each evaluation of this file gets a rising number. Only the newest one writes
+  // its handler arrays / onChange into the shared hooks object, so evaluating the
+  // client twice makes the NEW copy's hooks run (the old copy goes quiet) and the
+  // old copy can never write itself back.
+  window.__ovoClientSeq = (window.__ovoClientSeq || 0) + 1;
+  var mySeq = window.__ovoClientSeq;
   function hook() {
     var rt = api.rt();
     if (!rt || hookedRt === rt || typeof rt.tick !== 'function') return !!hookedRt;
     // The host's mod loader may rebuild runtime functions from their source text
     // (toString + eval), which drops closure variables. So every wrapper below
-    // may only use `this`, `arguments` and the one global hooks object.
-    var H = global.__ovoClientHooks;
-    if (!H || typeof H !== 'object') H = global.__ovoClientHooks = { orig: {} };
+    // may only use `this`, `arguments` and the one global hooks object. Each
+    // wrapper also keeps its original on itself as a fallback.
+    var H = window.__ovoClientHooks;
+    if (!H || typeof H !== 'object') H = window.__ovoClientHooks = { orig: {} };
     if (!H.orig) H.orig = {};
-    H.before = before; H.after = after; H.beforeDraw = beforeDraw;
-    H.onChange = function (from, to) { pendingRestart = true; };
+    if (!(H.ownerSeq > mySeq)) {
+      H.ownerSeq = mySeq;
+      H.before = before; H.after = after; H.beforeDraw = beforeDraw;
+      H.onChange = function (from, to) { pendingRestart = true; };
+    }
     // A function that already carries our marker (ours, or a copy the host rebuilt
     // from our source) is not wrapped again; its original stays in H.orig.
     function ours(f) { try { return Function.prototype.toString.call(f).indexOf('__ovoClientHooks') >= 0; } catch (e) { return false; } }
-    if (!ours(rt.tick)) {
-      H.orig.tick = rt.tick;
-      rt.tick = function () {
-        var H = window.__ovoClientHooks, i, j;
-        for (i = 0; i < H.before.length; i++) { try { H.before[i](this); } catch (e) { console.error(e); } }
-        var r = H.orig.tick.apply(this, arguments);
-        for (j = 0; j < H.after.length; j++) { try { H.after[j](this); } catch (e) { console.error(e); } }
+    // Returns true when rt[name] is (now) wrapped. Never leaves a wrapper without an original.
+    function wrap(name, make) {
+      var f = rt[name];
+      if (typeof f !== 'function') return false;
+      if (ours(f)) {
+        if (!H.orig[name] && f.__ovoOrig) H.orig[name] = f.__ovoOrig;
+        if (!H.orig[name]) { console.warn('OvO Client: ' + name + ' is hooked but its original is missing; leaving it alone'); return false; }
+        return true;
+      }
+      H.orig[name] = f;
+      var w = make();
+      w.__ovoOrig = f;
+      rt[name] = w;
+      return true;
+    }
+    wrap('tick', function () {
+      return function ovoClientTick() {
+        var H = window.__ovoClientHooks || {}, i, j, b = H.before || [], a = H.after || [];
+        for (i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.tick) || ovoClientTick.__ovoOrig;
+        var r = o ? o.apply(this, arguments) : undefined;
+        for (j = 0; j < a.length; j++) { try { a[j](this); } catch (e) { console.error(e); } }
         return r;
       };
-    }
+    });
     // Run "before draw" handlers between the game's logic and its rendering.
-    if (typeof rt.drawGL === 'function' && !ours(rt.drawGL)) {
-      H.orig.drawGL = rt.drawGL;
-      rt.drawGL = function () {
-        var H = window.__ovoClientHooks;
-        for (var i = 0; i < H.beforeDraw.length; i++) { try { H.beforeDraw[i](this); } catch (e) { console.error(e); } }
-        return H.orig.drawGL.apply(this, arguments);
+    wrap('drawGL', function () {
+      return function ovoClientDrawGL() {
+        var H = window.__ovoClientHooks || {}, b = H.beforeDraw || [];
+        for (var i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.drawGL) || ovoClientDrawGL.__ovoOrig;
+        return o ? o.apply(this, arguments) : undefined;
       };
-    }
-    if (typeof rt.draw === 'function' && !ours(rt.draw)) {
-      H.orig.draw = rt.draw;
-      rt.draw = function () {
-        var H = window.__ovoClientHooks;
-        for (var i = 0; i < H.beforeDraw.length; i++) { try { H.beforeDraw[i](this); } catch (e) { console.error(e); } }
-        return H.orig.draw.apply(this, arguments);
+    });
+    wrap('draw', function () {
+      return function ovoClientDraw() {
+        var H = window.__ovoClientHooks || {}, b = H.beforeDraw || [];
+        for (var i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.draw) || ovoClientDraw.__ovoOrig;
+        return o ? o.apply(this, arguments) : undefined;
       };
-    }
+    });
     // Catch every level change, including OvO's own restart after a death
     // (it keeps the same player object, so watching the player isn't enough).
-    if (typeof rt.doChangeLayout === 'function' && !ours(rt.doChangeLayout)) {
-      H.orig.doChangeLayout = rt.doChangeLayout;
-      rt.doChangeLayout = function (to) {
-        var H = window.__ovoClientHooks;
+    wrap('doChangeLayout', function () {
+      return function ovoClientChange(to) {
+        var H = window.__ovoClientHooks || {};
         var from = this.running_layout ? this.running_layout.name : null;
-        var r = H.orig.doChangeLayout.apply(this, arguments);
-        if (to && from === to.name) H.onChange(from, to);
+        var o = (H.orig && H.orig.doChangeLayout) || ovoClientChange.__ovoOrig;
+        var r = o ? o.apply(this, arguments) : undefined;
+        if (to && from === to.name && typeof H.onChange === 'function') H.onChange(from, to);
         return r;
       };
-    }
+    });
     hookedRt = rt;
     M.emit('ovoReady', rt);
     return true;
