@@ -247,15 +247,15 @@
   function play(def, opts) {
     var o = O();
     M.maps.editor && M.maps.editor.close && M.maps.editor.close(true);
-    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
+    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), coins: (def.coins || []).map(function (c) { return { x: c.x, y: c.y, got: false }; }), popSeen: {}, popIn: {}, maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
     ensureHud();
     if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
-    M.notify(def.name, def.goal ? 'Reach the 🏆!' : 'No goal set: just explore', 'info');
+    M.notify(def.name, def.goal ? 'Reach the flag!' : 'No goal set: just explore', 'info');
   }
   function stop(restart) {
     if (active) restoreLayout();
     var wasTest = active && active.test;
-    active = null; movers = []; if (hudEl) hudEl.style.display = 'none';
+    active = null; movers = []; if (hudEl) hudEl.style.display = 'none'; hidePop();
     if (restart) O().restart();
     return wasTest;
   }
@@ -283,6 +283,10 @@
     active.gems.forEach(function (g) {
       if (!g.got && Math.abs(lx - g.x) < 40 && Math.abs(ly - p.height / 2 - g.y) < 50) { g.got = true; F().burst(ox + g.x, oy + g.y, { count: 22, colors: ['#b388ff', '#fff', '#22d3ee'], speed: 220, gravity: 0, life: 0.6 }); F().sfx.coin(); }
     });
+    active.coins.forEach(function (c) {
+      if (!c.got && Math.abs(lx - c.x) < 36 && Math.abs(ly - p.height / 2 - c.y) < 46) { c.got = true; F().burst(ox + c.x, oy + c.y, { count: 14, colors: ['#ffd166', '#fff', '#ffb703'], speed: 180, gravity: 0, life: 0.5 }); F().sfx.coin(); }
+    });
+    tickPopups(lx, ly);
     if (d.goal && !active.won && Math.abs(lx - d.goal.x) < 70 && Math.abs(ly - d.goal.y) < 90) {
       active.won = true;
       var t = (performance.now() - active.t0) / 1000, s = store(), key = active.id || ('custom:' + d.name), prev = s.best[key];
@@ -297,6 +301,34 @@
       o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
       var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
     }
+  }
+
+  // --- pop-up areas: a banner at the top centre when the player enters a pop-up box ---
+  var popEl = null, popTimer = 0;
+  function hidePop() { clearTimeout(popTimer); if (popEl) { popEl.style.opacity = '0'; popEl.style.display = 'none'; } }
+  function showPop(text) {
+    if (!popEl) {
+      popEl = document.createElement('div');
+      popEl.className = 'ovo-hud';
+      popEl.setAttribute('data-mod', 'maps-popup');
+      popEl.style.cssText = 'left:50%;top:14%;transform:translateX(-50%);max-width:60%;text-align:center;font-size:18px;font-weight:600;padding:10px 18px;white-space:pre-wrap;pointer-events:none;transition:opacity .4s';
+      M.hudLayer().appendChild(popEl);
+    }
+    popEl.textContent = text;
+    popEl.style.display = ''; popEl.style.opacity = '1';
+    clearTimeout(popTimer);
+    popTimer = setTimeout(function () { popEl.style.opacity = '0'; popTimer = setTimeout(function () { popEl.style.display = 'none'; }, 450); }, 3000);
+  }
+  function tickPopups(lx, ly) {
+    var cy = ly - O().player().height / 2;
+    ((active.map.pieces) || []).forEach(function (pc, i) {
+      if (pc.t !== 'popup') return;
+      var b = M.mapParts.box(pc), inside = lx >= b.x1 && lx <= b.x2 && cy >= b.y1 && cy <= b.y2;
+      if (inside && !active.popIn[i]) {
+        if (!(pc.once && active.popSeen[i])) { active.popSeen[i] = true; if (pc.text) showPop(String(pc.text)); }
+      }
+      active.popIn[i] = inside;
+    });
   }
 
   function ensureHud() {
@@ -322,20 +354,28 @@
       '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + (d.color || '#22d3ee') + '">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
       '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
       '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
-      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
+      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.coins.length ? ' · 🪙 ' + active.coins.filter(function (c) { return c.got; }).length + '/' + active.coins.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
       (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
-  /** Draw a map's markers (goal, checkpoints, gems). Shared with the editor. */
+  /** Screen pixels per game pixel at a layer point. */
+  function viewScale(o, L, x, y) {
+    var a = o.toScreen(L, x, y), b = o.toScreen(L, x + 100, y);
+    return a && b ? (b.x - a.x) / 100 || 1 : 1;
+  }
+
+  /** Draw a map's markers (goal flag, checkpoints, coins, gems). Shared with the editor. */
   function drawMarkers(g, L, origin, d, state) {
     var o = O(), t = performance.now() / 1000;
     if (d.goal) {
       var gs = o.toScreen(L, origin.x + d.goal.x, origin.y + d.goal.y);
       if (gs) {
-        var gr = g.createRadialGradient(gs.x, gs.y, 4, gs.x, gs.y, 70);
-        gr.addColorStop(0, 'rgba(255,215,90,.9)'); gr.addColorStop(1, 'rgba(255,215,90,0)');
-        g.fillStyle = gr; g.beginPath(); g.arc(gs.x, gs.y, 70, 0, 6.283); g.fill();
-        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
+        var sc = viewScale(o, L, origin.x + d.goal.x, origin.y + d.goal.y);
+        var fl = M.mapParts.frameSize('endflag', 0);
+        // The flag stands on the goal point: bottom of the image at goal.y, centred on goal.x.
+        if (!fl || !M.mapParts.drawImage(g, 'endflag', 0, gs.x - fl.w * sc / 2, gs.y - fl.h * sc, sc, 1)) {
+          g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏁', gs.x, gs.y);
+        }
       }
     }
     (d.checkpoints || []).forEach(function (c, i) {
@@ -344,6 +384,15 @@
       g.strokeStyle = on ? '#22d3ee' : 'rgba(80,80,80,.8)'; g.lineWidth = 2;
       g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
       g.fillStyle = on ? '#22d3ee' : 'rgba(120,120,120,.9)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
+    });
+    (state ? state.coins : (d.coins || [])).forEach(function (c) {
+      if (c.got) return;
+      var s = o.toScreen(L, origin.x + c.x, origin.y + c.y); if (!s) return;
+      var cf = M.mapParts.frameSize('coin', 0), n = M.mapParts.frameCount('coin') || 7;
+      var sc = viewScale(o, L, origin.x + c.x, origin.y + c.y), idx = Math.floor(t * 15) % n;
+      if (!cf || !M.mapParts.drawImage(g, 'coin', idx, s.x - cf.w * sc / 2, s.y - cf.h * sc / 2, sc, 1)) {
+        g.fillStyle = '#ffd166'; g.beginPath(); g.arc(s.x, s.y, 10, 0, 6.283); g.fill();
+      }
     });
     (state ? state.gems : (d.gems || [])).forEach(function (gm, i) {
       if (gm.got) return;

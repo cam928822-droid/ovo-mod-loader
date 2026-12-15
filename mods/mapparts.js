@@ -85,6 +85,11 @@
     return true;
   }
 
+  /** Size of a game image frame: {w, h} or null. */
+  function frameSize(tex, i) { var f = frame(tex, i); return f ? { w: f.w, h: f.h } : null; }
+  /** Number of frames in a game image's first animation (0 if unknown). */
+  function frameCount(tex) { var t = tex && O() && O().spawnType(tex); return t && t.animations && t.animations[0] ? t.animations[0].frames.length : 0; }
+
   var icons = {};
   /** Small data URL picture for a catalogue type: the game's own image, or an emoji if it has none. */
   function icon(t) {
@@ -159,5 +164,5 @@
     }
   }
 
-  M.mapParts = { isPiece: isPiece, pieceTypes: function () { return LIST.filter(function (e) { return isPiece(e.t); }).map(function (e) { return e.t; }); }, list: function () { return LIST.slice(); }, get: get, box: box, icon: icon, spawn: spawn, drawImage: drawImage };
+  M.mapParts = { isPiece: isPiece, pieceTypes: function () { return LIST.filter(function (e) { return isPiece(e.t); }).map(function (e) { return e.t; }); }, list: function () { return LIST.slice(); }, get: get, box: box, icon: icon, spawn: spawn, drawImage: drawImage, frameSize: frameSize, frameCount: frameCount };
 })();
