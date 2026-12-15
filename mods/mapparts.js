@@ -28,11 +28,19 @@
     { t: 'sign', tex: null, name: 'Sign', group: 'Text', kind: 'click', defaults: { w: 200, h: 40, text: 'Hello!', size: 1 }, emoji: '🪧' },
     { t: 'popup', tex: null, name: 'Pop-up area', group: 'Text', kind: 'drag', defaults: { w: 200, h: 120, text: 'Message', once: true }, emoji: '💬' }
   ];
-  var BY = {};
+  var BY = Object.create(null);
   LIST.forEach(function (e) { BY[e.t] = e; });
+  // Entries that are only palette items (goal markers); they are never stored as pieces.
+  var EDITOR_ONLY = ['start', 'flag', 'checkpoint', 'coin', 'gem'];
 
-  function get(t) { return BY[t] || null; }
+  function get(t) { return typeof t === 'string' && BY[t] ? BY[t] : null; }
+  /** True for types that may appear in a map's pieces[]. */
+  function isPiece(t) { return !!get(t) && EDITOR_ONLY.indexOf(t) === -1; }
   function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
+  /** Positive number or the default (range, rate, jump strength). */
+  function pos(v, d) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : d; }
+  /** Angle snapped to the nearest quarter turn: 0 right, 1 down, 2 left, 3 up. */
+  function quarter(a) { var q = Math.round(num(a, 0) / HALF_PI) % 4; return q < 0 ? q + 4 : q; }
 
   /** Map-space bounding box of a piece: {x1,y1,x2,y2}. */
   function box(pc) {
@@ -41,11 +49,14 @@
       case 'spike': case 'spike2': case 'jumpboost':
         return { x1: x - 16, y1: y - 16, x2: x + 16, y2: y + 16 };
       case 'portal':
-        var a = Math.abs(num(pc.a, 0)) % Math.PI, sideways = Math.abs(a - HALF_PI) < 0.01;
-        return sideways ? { x1: x - 32, y1: y - 4, x2: x + 32, y2: y + 4 } : { x1: x - 4, y1: y - 32, x2: x + 4, y2: y + 32 };
+        return quarter(pc.a) % 2 ? { x1: x - 32, y1: y - 4, x2: x + 32, y2: y + 4 } : { x1: x - 4, y1: y - 32, x2: x + 4, y2: y + 32 };
       case 'rocketlauncher':
-        if (num(pc.a, 0) % Math.PI) return { x1: x - 56, y1: y - 56, x2: x + 56, y2: y + 56 };
-        return { x1: x - 8, y1: y - 16, x2: x + 56, y2: y + 16 };
+        switch (quarter(pc.a)) {
+          case 1: return { x1: x - 16, y1: y - 8, x2: x + 16, y2: y + 56 };
+          case 2: return { x1: x - 56, y1: y - 16, x2: x + 8, y2: y + 16 };
+          case 3: return { x1: x - 16, y1: y - 56, x2: x + 16, y2: y + 8 };
+          default: return { x1: x - 8, y1: y - 16, x2: x + 56, y2: y + 16 };
+        }
       default:
         return { x1: x, y1: y, x2: x + w, y2: y + h };
     }
@@ -114,7 +125,7 @@
         return o.spawn(pc.t, x, y, 32, 32, a);
       case 'jumpboost':
         inst = o.spawn('jumpboost', x, y, 32, 32, a);
-        if (inst) inst.instance_vars[0] = num(pc.s, 0.7);
+        if (inst) inst.instance_vars[0] = pos(pc.s, 0.7);
         return inst;
       case 'portal':
         inst = o.spawn('portal', x, y, 8, 64, a);
@@ -125,7 +136,7 @@
         if (inst) {
           var tb = turret(inst);
           if (tb) {
-            tb.range = num(pc.range, 300); tb.rateOfFire = num(pc.rate, 1);
+            tb.range = pos(pc.range, 300); tb.rateOfFire = pos(pc.rate, 1);
             var p = o.player();
             if (!(opts && opts.editing) && p) {
               try { cr.behaviors.Turret.prototype.acts.AddTarget.call(tb, p.type); } catch (e) { /* no turret behaviour */ }
@@ -148,5 +159,5 @@
     }
   }
 
-  M.mapParts = { list: function () { return LIST.slice(); }, get: get, box: box, icon: icon, spawn: spawn, drawImage: drawImage };
+  M.mapParts = { isPiece: isPiece, pieceTypes: function () { return LIST.filter(function (e) { return isPiece(e.t); }).map(function (e) { return e.t; }); }, list: function () { return LIST.slice(); }, get: get, box: box, icon: icon, spawn: spawn, drawImage: drawImage };
 })();

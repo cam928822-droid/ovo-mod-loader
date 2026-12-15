@@ -106,8 +106,8 @@
     function add(x, y) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); }
     var parts = M.mapParts;
     (def.pieces || []).forEach(function (p) {
-      if (parts && parts.get(p.t)) { var bx = parts.box(p); add(bx.x1, bx.y1); add(bx.x2, bx.y2); }
-      else { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); }
+      if (!parts.isPiece(p.t)) return;
+      var bx = parts.box(p); add(bx.x1, bx.y1); add(bx.x2, bx.y2);
     });
     (def.coins || []).forEach(function (c) { add(c.x, c.y); });
     if (def.goal) add(def.goal.x, def.goal.y - 100);
@@ -126,7 +126,8 @@
       var o = { t: p.t, x: r(p.x), y: r(p.y), w: n(p.w) ? r(p.w) : dw, h: n(p.h) ? r(p.h) : dh };
       if (n(p.a) && p.a) o.a = Math.round(p.a * 10000) / 10000;
       ['id', 'link'].forEach(function (k) { if (n(p[k])) o[k] = r(p[k]); });
-      ['s', 'pause', 'size', 'rate', 'range'].forEach(function (k) { if (n(p[k])) o[k] = Math.round(p[k] * 1000) / 1000; });
+      ['s', 'rate', 'range'].forEach(function (k) { if (n(p[k]) && p[k] > 0) o[k] = Math.round(p[k] * 1000) / 1000; });
+      ['pause', 'size'].forEach(function (k) { if (n(p[k])) o[k] = Math.round(p[k] * 1000) / 1000; });
       if (MODES.indexOf(p.mode) !== -1) o.mode = p.mode;
       if (DIRS.indexOf(p.dir) !== -1) o.dir = p.dir;
       if (typeof p.once === 'boolean') o.once = p.once;
@@ -136,7 +137,7 @@
     }
     return {
       v: 2, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
-      pieces: (def.pieces || []).map(piece),
+      pieces: (def.pieces || []).filter(function (p) { return p && M.mapParts.isPiece(p.t); }).map(piece),
       goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
       gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
       coins: (def.coins || []).map(function (c) { return { x: r(c.x), y: r(c.y) }; }),
@@ -336,7 +337,7 @@
       if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
       var d = clean(r.data || {});
       if (!d.pieces.length) throw new Error('That map is empty.');
-      d.pieces = d.pieces.filter(function (p) { return M.mapParts.get(p.t); }).slice(0, 2000);
+      d.pieces = d.pieces.slice(0, 2000);
       return d;
     }
   };
