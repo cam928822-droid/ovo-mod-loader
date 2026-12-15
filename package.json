@@ -1,6 +1,6 @@
 {
   "name": "ovo-mod-loader",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A version launcher and mod loader for OvO, with an in-game mod menu.",
   "private": true,
   "homepage": "https://github.com/cam928822-droid/ovo-mod-loader",

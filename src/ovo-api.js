@@ -597,6 +597,72 @@
     return true;
   };
 
+  // ---------------------------------------------------------------------------
+  // Skins (OvO's own skin system: skymen_skinsCore + SkymenSkin behavior)
+  // ---------------------------------------------------------------------------
+  function crOk() { return !!(global.cr && global.cr.plugins_ && global.cr.behaviors); }
+  function byPlugin(name) {
+    var rt = api.rt(); if (!rt || !crOk() || !global.cr.plugins_[name]) return null;
+    var list = rt.types_by_index || [];
+    for (var i = 0; i < list.length; i++) if (list[i].plugin instanceof global.cr.plugins_[name]) return list[i].instances[0] || null;
+    return null;
+  }
+  api.skins = {
+    available: function () { return !!byPlugin('skymen_skinsCore'); },
+    /** Skin ids the game knows about ('' is the default look). */
+    list: function () { var c = byPlugin('skymen_skinsCore'); return c && c.skins ? Object.keys(c.skins) : []; },
+    current: function () { var g = byPlugin('Globals'); return g ? g.instance_vars[8] : ''; },
+    PARTS: ['head', 'body', 'leftarm', 'rightarm', 'lefthand', 'righthand', 'leftleg', 'rightleg', 'leftfoot', 'rightfoot'],
+    /**
+     * Put a skin on the player right now. `id` is a skin id, or an object mapping
+     * body parts to skin ids ({ head: 'knight', body: 'alien' }) for a mixed skin.
+     * save: also make it the game's saved skin (whole skins only).
+     */
+    equip: function (id, save) {
+      var rt = api.rt(), g = byPlugin('Globals');
+      if (!rt || !g || !crOk() || !global.cr.behaviors.SkymenSkin) return false;
+      var parts = id && typeof id === 'object' ? id : null;
+      id = parts ? (parts.body || parts.head || '') : (id || '');
+      g.instance_vars[8] = id;
+      if (save && !parts) {
+        var st = byPlugin('SyncStorage');
+        try { st.data.CurSkin = id; global.cr.plugins_.SyncStorage.prototype.acts.SaveData.call(st); } catch (e) { /* ignore */ }
+      }
+      var SB = global.cr.behaviors.SkymenSkin, p = api.player(), n = 0;
+      (rt.types_by_index || []).forEach(function (t) {
+        if (!t.behaviors || !t.behaviors.some(function (b) { return b.behavior instanceof SB; })) return;
+        (t.is_family ? t.members : [t]).forEach(function (m) {
+          m.instances.forEach(function (cur) {
+            var b = cur.behaviorSkins && cur.behaviorSkins[0]; if (!b || !cur.curFrame) return;
+            try {
+              cur.width = cur.curFrame.width; cur.height = cur.curFrame.height; cur.set_bbox_changed();
+              b.syncScale = true; b.syncSize = false;
+              var use = parts ? (parts[b.properties && b.properties[2]] || '') : id;
+              if (use === '') SB.prototype.acts.UseDefault.call(b); else SB.prototype.acts.SetSkin.call(b, use);
+              if (p && p.curFrame) { cur.width = (p.width / p.curFrame.width) * cur.curFrame.width; cur.height = (p.height / p.curFrame.height) * cur.curFrame.height; }
+              cur.set_bbox_changed(); n++;
+            } catch (e) { /* skip this part */ }
+          });
+        });
+      });
+      api.redraw();
+      return n > 0;
+    },
+    /** Image info to draw a preview of a skin part: { img, sx, sy, sw, sh }. */
+    preview: function (id, part) {
+      part = part || 'head';
+      try {
+        var t, animName = part;
+        if (id) { var c = byPlugin('skymen_skinsCore'); var s = c && c.skins[id] && c.skins[id][part]; if (!s) return null; t = s.type; animName = s.anim; }
+        else { t = api.typesByTex([part])[0]; }
+        if (!t || !t.animations) return null;
+        var a = t.animations.filter(function (x) { return x.name === animName; })[0] || t.animations[0];
+        var f = a.frames[0];
+        return f && f.texture_img ? { img: f.texture_img, sx: f.offx || 0, sy: f.offy || 0, sw: f.width, sh: f.height } : null;
+      } catch (e) { return null; }
+    }
+  };
+
   /** Is one of the "jump" keys held? (Up arrow, W or Space by default.) */
   api.jumpHeld = function () { return api.down('ArrowUp', 'KeyW', 'Space'); };
   /** -1 left, 1 right, 0 none, from arrows / A-D. */

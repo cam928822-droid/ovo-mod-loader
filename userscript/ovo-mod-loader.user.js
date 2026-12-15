@@ -3,7 +3,7 @@
 // @namespace    https://github.com/cam928822-droid/ovo-mod-loader
 // @updateURL    https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js
-// @version      0.2.0
+// @version      0.3.0
 // @description  OvO Client: a full mod menu with 60+ modules for OvO. Press ` in game to open it.
 // @author       cam928822-droid
 // @match        *://arjun99ab.github.io/ovo/*/*
@@ -31,7 +31,7 @@
 
   if (global.OvOMods) return; // already loaded on this page
 
-  var LOADER_VERSION = '0.2.0';
+  var LOADER_VERSION = '0.3.0';
   var STORE_KEY = 'ovoModLoader:v1';
 
   // ---------------------------------------------------------------------------
@@ -584,6 +584,26 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Share codes: OVOSKIN-xxxx / OVOMAP-xxxx (base64 of JSON, safe to paste anywhere)
+  // ---------------------------------------------------------------------------
+  var codec = {
+    encode: function (kind, data) {
+      var json = JSON.stringify(data);
+      var b64 = global.btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return 'OVO' + String(kind).toUpperCase() + '-' + b64;
+    },
+    /** Returns { kind: 'map'|'skin'|..., data } or throws a friendly error. */
+    decode: function (code) {
+      var m = /OVO([A-Z]+)-([A-Za-z0-9_\-]+)/.exec(String(code || '').replace(/\s+/g, ''));
+      if (!m) throw new Error('That is not an OvO Client code (they start with OVOMAP- or OVOSKIN-).');
+      var b64 = m[2].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      try { return { kind: m[1].toLowerCase(), data: JSON.parse(decodeURIComponent(escape(global.atob(b64)))) }; }
+      catch (e) { throw new Error('That code is damaged or incomplete. Copy the whole thing.'); }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
   // Tick loop (onTick(ctx, dtSeconds) for enabled mods)
   // ---------------------------------------------------------------------------
   var last = 0;
@@ -638,6 +658,15 @@
     exportConfig: exportConfig,
     importConfig: importConfig,
     resetAll: resetAll,
+    codec: codec,
+    resetKeybinds: function () {
+      order.forEach(function (id) { store.keybinds[id] = mods[id].def.keybind || ''; store.bindModes[id] = 'toggle'; });
+      save(); emit('keybindChanged', null, null);
+    },
+    clearKeybinds: function () {
+      order.forEach(function (id) { store.keybinds[id] = ''; });
+      save(); emit('keybindChanged', null, null);
+    },
     get extraMods() { return store.extraMods.slice(); },
     _store: store,
     _save: save
@@ -1250,6 +1279,72 @@
     return true;
   };
 
+  // ---------------------------------------------------------------------------
+  // Skins (OvO's own skin system: skymen_skinsCore + SkymenSkin behavior)
+  // ---------------------------------------------------------------------------
+  function crOk() { return !!(global.cr && global.cr.plugins_ && global.cr.behaviors); }
+  function byPlugin(name) {
+    var rt = api.rt(); if (!rt || !crOk() || !global.cr.plugins_[name]) return null;
+    var list = rt.types_by_index || [];
+    for (var i = 0; i < list.length; i++) if (list[i].plugin instanceof global.cr.plugins_[name]) return list[i].instances[0] || null;
+    return null;
+  }
+  api.skins = {
+    available: function () { return !!byPlugin('skymen_skinsCore'); },
+    /** Skin ids the game knows about ('' is the default look). */
+    list: function () { var c = byPlugin('skymen_skinsCore'); return c && c.skins ? Object.keys(c.skins) : []; },
+    current: function () { var g = byPlugin('Globals'); return g ? g.instance_vars[8] : ''; },
+    PARTS: ['head', 'body', 'leftarm', 'rightarm', 'lefthand', 'righthand', 'leftleg', 'rightleg', 'leftfoot', 'rightfoot'],
+    /**
+     * Put a skin on the player right now. `id` is a skin id, or an object mapping
+     * body parts to skin ids ({ head: 'knight', body: 'alien' }) for a mixed skin.
+     * save: also make it the game's saved skin (whole skins only).
+     */
+    equip: function (id, save) {
+      var rt = api.rt(), g = byPlugin('Globals');
+      if (!rt || !g || !crOk() || !global.cr.behaviors.SkymenSkin) return false;
+      var parts = id && typeof id === 'object' ? id : null;
+      id = parts ? (parts.body || parts.head || '') : (id || '');
+      g.instance_vars[8] = id;
+      if (save && !parts) {
+        var st = byPlugin('SyncStorage');
+        try { st.data.CurSkin = id; global.cr.plugins_.SyncStorage.prototype.acts.SaveData.call(st); } catch (e) { /* ignore */ }
+      }
+      var SB = global.cr.behaviors.SkymenSkin, p = api.player(), n = 0;
+      (rt.types_by_index || []).forEach(function (t) {
+        if (!t.behaviors || !t.behaviors.some(function (b) { return b.behavior instanceof SB; })) return;
+        (t.is_family ? t.members : [t]).forEach(function (m) {
+          m.instances.forEach(function (cur) {
+            var b = cur.behaviorSkins && cur.behaviorSkins[0]; if (!b || !cur.curFrame) return;
+            try {
+              cur.width = cur.curFrame.width; cur.height = cur.curFrame.height; cur.set_bbox_changed();
+              b.syncScale = true; b.syncSize = false;
+              var use = parts ? (parts[b.properties && b.properties[2]] || '') : id;
+              if (use === '') SB.prototype.acts.UseDefault.call(b); else SB.prototype.acts.SetSkin.call(b, use);
+              if (p && p.curFrame) { cur.width = (p.width / p.curFrame.width) * cur.curFrame.width; cur.height = (p.height / p.curFrame.height) * cur.curFrame.height; }
+              cur.set_bbox_changed(); n++;
+            } catch (e) { /* skip this part */ }
+          });
+        });
+      });
+      api.redraw();
+      return n > 0;
+    },
+    /** Image info to draw a preview of a skin part: { img, sx, sy, sw, sh }. */
+    preview: function (id, part) {
+      part = part || 'head';
+      try {
+        var t, animName = part;
+        if (id) { var c = byPlugin('skymen_skinsCore'); var s = c && c.skins[id] && c.skins[id][part]; if (!s) return null; t = s.type; animName = s.anim; }
+        else { t = api.typesByTex([part])[0]; }
+        if (!t || !t.animations) return null;
+        var a = t.animations.filter(function (x) { return x.name === animName; })[0] || t.animations[0];
+        var f = a.frames[0];
+        return f && f.texture_img ? { img: f.texture_img, sx: f.offx || 0, sy: f.offy || 0, sw: f.width, sh: f.height } : null;
+      } catch (e) { return null; }
+    }
+  };
+
   /** Is one of the "jump" keys held? (Up arrow, W or Space by default.) */
   api.jumpHeld = function () { return api.down('ArrowUp', 'KeyW', 'Space'); };
   /** -1 left, 1 right, 0 none, from arrows / A-D. */
@@ -1490,7 +1585,7 @@
   global.__ovoClientLoaded = true;
 
   var store = M._store;
-  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
+  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Skins', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
   var ICONS = {
     Movement: '<path d="M13 4l7 8-7 8M4 12h15"/>',
     Player: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.2-4 4-6 7-6s5.8 2 7 6"/>',
@@ -1503,6 +1598,10 @@
     Effects: '<path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
     Challenges: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/>',
     Maps: '<path d="M12 3l7 18H5zM9.5 14h5M8 18h8"/>',
+    Skins: '<path d="M8 3l-5 4 3 4 2-1v11h8V10l2 1 3-4-5-4c-.6 1.7-2.1 2.8-4 2.8S8.6 4.7 8 3z"/>',
+    Favorites: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    Recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    Keybinds: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
     Settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     HUDEdit: '<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
     Search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -1513,6 +1612,14 @@
     return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
   }
 
+  var CHANGELOG = [
+    'Skins page: equip any OvO skin, mix parts from different skins, and add hats, accessories, a cape and an outline.',
+    'Custom skins and custom maps can be shared with a simple OVOSKIN- / OVOMAP- code.',
+    'Map editor: build your own maps with platforms, spikes, checkpoints, gems, start and goal, then test-play them.',
+    'Favorites (click ☆ on any module), Recent, and a full Keybinds page with clash warnings.',
+    'Profiles: save and switch whole setups. Turn every module in a category off in one click.',
+    'Fixed: sliders, text boxes and mouse-wheel scrolling in the menu.'
+  ];
   var DEFAULTS = {
     accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
     animations: true, toasts: true, toastPos: 'bottom-right', hudScale: 1, hudOpacity: 0.62, hudRadius: 10,
@@ -1661,7 +1768,27 @@
     '.fab{position:fixed;right:14px;bottom:14px;z-index:2147483630;display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:999px;padding:7px 13px 7px 9px;font-size:12px;font-weight:750;cursor:pointer;opacity:.55;transition:opacity .15s}',
     '.fab:hover{opacity:1}',
     '.fab .k{color:var(--dim);font-weight:600}',
-    '.root.open .fab,.root.hidefab .fab{display:none}'
+    '.root.open .fab,.root.hidefab .fab{display:none}',
+    '.star{border:0;background:none;color:var(--dim);font-size:16px;line-height:1;cursor:pointer;padding:2px 3px;border-radius:6px;flex:none}',
+    '.star:hover{color:#ffd166}',
+    '.star.on{color:#ffd166;text-shadow:0 0 10px rgba(255,209,102,.6)}',
+    '.extra-wide{grid-column:1/-1;display:grid;gap:10px}',
+    '.kbtable{display:grid;gap:4px}',
+    '.kbrow{display:grid;grid-template-columns:1fr 110px 130px 28px;gap:8px;align-items:center;padding:6px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}',
+    '.kbrow.conflict{border-color:#ff6b6b;background:rgba(255,107,107,.08)}',
+    '.kbrow.game{border-color:#ffd166}',
+    '.kbrow .nm2{font-weight:650;font-size:12.5px}',
+    '.kbrow .nm2 small{display:block;color:var(--dim);font-weight:500;font-size:11px}',
+    '.kbcat{color:var(--dim);font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:10px 4px 2px}',
+    '.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}',
+    '.tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 6px;border-radius:12px;background:var(--panel);border:1px solid var(--line);cursor:pointer;color:var(--text);font-size:11.5px;font-weight:650;text-align:center}',
+    '.tile:hover{background:var(--panel2);border-color:rgba(255,255,255,.18)}',
+    '.tile.on{border-color:var(--a);box-shadow:0 0 0 1px var(--a) inset;background:color-mix(in srgb,var(--a) 18%,transparent)}',
+    '.tile canvas{width:56px;height:56px;image-rendering:pixelated}',
+    '.listrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}',
+    '.listrow .grow{flex:1;min-width:0}',
+    '.listrow b{display:block;font-size:13px}',
+    '.listrow small{color:var(--dim);font-size:11px}'
   ].join('\n');
 
   // ---------------------------------------------------------------------------
@@ -1711,7 +1838,7 @@
       h('div', null, [h('b', { text: 'OvO Client' }), h('small', { text: 'Mod Loader ' + M.version })])
     ]));
     side.appendChild(h('div', { class: 'navlbl', text: 'Modules' }));
-    ['All'].concat(CATEGORIES).forEach(function (c) {
+    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
       var b = h('button', { class: 'nav', onclick: function () { go(c); } });
       b.innerHTML = icon(c === 'All' ? 'Bolt' : c) + '<span>' + c + '</span><span class="cnt"></span>';
       navEls[c] = b;
@@ -1719,6 +1846,10 @@
     });
     side.appendChild(h('div', { class: 'grow' }));
     side.appendChild(h('div', { class: 'navlbl', text: 'Client' }));
+    var kbBtn = h('button', { class: 'nav', onclick: function () { go('Keybinds'); } });
+    kbBtn.innerHTML = icon('Keybinds') + '<span>Keybinds</span>';
+    navEls.Keybinds = kbBtn;
+    side.appendChild(kbBtn);
     var hudBtn = h('button', { class: 'nav', onclick: function () { startHudEdit(); } });
     hudBtn.innerHTML = icon('HUDEdit') + '<span>Edit HUD layout</span>';
     side.appendChild(hudBtn);
@@ -1834,10 +1965,17 @@
   // ---------------------------------------------------------------------------
   // Rendering
   // ---------------------------------------------------------------------------
+  function favs() { store.favorites = store.favorites || {}; return store.favorites; }
+  function recent() { store.recent = store.recent || []; return store.recent; }
   function modsFor(page) {
     var all = M.list();
+    if (page === 'Recent') {
+      var byId = {}; all.forEach(function (m) { byId[m.id] = m; });
+      all = recent().map(function (id) { return byId[id]; }).filter(Boolean);
+    }
     return all.filter(function (m) {
-      if (page !== 'All' && page !== 'Settings' && m.category !== page) return false;
+      if (page === 'Favorites') { if (!favs()[m.id]) return false; }
+      else if (page !== 'All' && page !== 'Recent' && page !== 'Settings' && m.category !== page) return false;
       if (state.enabledOnly && !m.enabled) return false;
       if (state.query) {
         var hay = (m.name + ' ' + m.description + ' ' + m.category).toLowerCase();
@@ -1849,11 +1987,11 @@
 
   function updateCounts() {
     var all = M.list();
-    ['All'].concat(CATEGORIES).forEach(function (c) {
-      var list = c === 'All' ? all : all.filter(function (m) { return m.category === c; });
+    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
+      var list = c === 'All' ? all : c === 'Favorites' ? all.filter(function (m) { return favs()[m.id]; }) : c === 'Recent' ? recent() : all.filter(function (m) { return m.category === c; });
       var on = list.filter(function (m) { return m.enabled; }).length;
       var el = navEls[c] && navEls[c].querySelector('.cnt');
-      if (el) el.textContent = on ? on + '/' + list.length : String(list.length);
+      if (el) el.textContent = c === 'Recent' ? (list.length ? String(list.length) : '') : (on ? on + '/' + list.length : String(list.length));
     });
   }
 
@@ -1862,14 +2000,28 @@
     updateCounts();
     if (!state.open) return;
     if (state.page === 'Settings') return renderSettings();
+    if (state.page === 'Keybinds') return renderKeybinds();
     titleEl.textContent = state.query ? 'Search' : state.page;
     var list = modsFor(state.query ? 'All' : state.page);
     subEl.textContent = '  ' + list.length + ' module' + (list.length === 1 ? '' : 's');
+    var onHere = list.filter(function (m) { return m.enabled; });
+    if (onHere.length && !state.query) {
+      subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + onHere.length + ' off', onclick: function () { onHere.forEach(function (m) { M.disable(m.id, { silent: true }); }); M.notify(state.page, 'Turned ' + onHere.length + ' off', 'off'); render(); } }));
+    }
     gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
     bodyEl.firstChild !== gridEl && bodyEl.replaceChild(gridEl, bodyEl.firstChild);
     gridEl.textContent = '';
+    if (!state.query && extras[state.page]) {
+      extras[state.page].forEach(function (fn) {
+        var box = h('div', { class: 'extra-wide' });
+        try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
+        gridEl.appendChild(box);
+      });
+    }
     if (!list.length) {
-      gridEl.appendChild(h('div', { class: 'empty', html: state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : (state.enabledOnly ? 'Nothing enabled here yet.' : 'No modules in this category.') }));
+      var emptyText = state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : state.enabledOnly ? 'Nothing enabled here yet.' :
+        state.page === 'Favorites' ? 'No favorites yet.<br>Click the ☆ on any module to pin it here.' : state.page === 'Recent' ? 'Modules you turn on or run show up here.' : 'No modules in this category.';
+      gridEl.appendChild(h('div', { class: 'empty', html: emptyText }));
     }
     list.forEach(function (m) { gridEl.appendChild(card(m)); });
     renderDetail();
@@ -1886,7 +2038,9 @@
       control = h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', 'aria-label': 'Toggle ' + m.name,
         onclick: function (e) { e.stopPropagation(); M.toggle(m.id); } });
     }
-    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), control]));
+    var star = h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: favs()[m.id] ? 'Remove from favorites' : 'Add to favorites', text: favs()[m.id] ? '★' : '☆',
+      onclick: function (e) { e.stopPropagation(); toggleFav(m.id); } });
+    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), star, control]));
     c.appendChild(h('div', { class: 'ds', text: m.description }));
     var ft = h('div', { class: 'ft' });
     if (m.keybind) ft.appendChild(h('span', { class: 'kbd', text: keyName(m.keybind) + (m.bindMode === 'hold' ? ' (hold)' : '') }));
@@ -1902,6 +2056,11 @@
       if (e.key === ' ') { e.preventDefault(); M.toggle(m.id); }
     });
     return c;
+  }
+
+  function toggleFav(id) {
+    if (favs()[id]) delete favs()[id]; else favs()[id] = true;
+    M._save(); render();
   }
 
   function select(id) {
@@ -1922,6 +2081,7 @@
     closeX.innerHTML = icon('Close', 14);
     dp.appendChild(h('div', { class: 'dp-hd' }, [
       h('div', { style: 'flex:1;min-width:0' }, [h('h3', { text: m.name }), h('p', { text: m.description })]),
+      h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: 'Favorite', text: favs()[m.id] ? '★' : '☆', onclick: function () { toggleFav(m.id); } }),
       ctrl, closeX
     ]));
     if (m.error) dp.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
@@ -2057,6 +2217,63 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Keybinds page
+  // ---------------------------------------------------------------------------
+  var GAME_KEYS = { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1, KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, Space: 1 };
+  var kbState = { q: '', boundOnly: false };
+  function renderKeybinds() {
+    titleEl.textContent = 'Keybinds';
+    var all = M.list();
+    var count = {};
+    all.forEach(function (m) { if (m.keybind) count[m.keybind] = (count[m.keybind] || 0) + 1; });
+    var conflicts = Object.keys(count).filter(function (k) { return count[k] > 1; });
+    subEl.textContent = '  ' + all.filter(function (m) { return m.keybind; }).length + ' keys bound' + (conflicts.length ? ' · ' + conflicts.length + ' clash' + (conflicts.length > 1 ? 'es' : '') : '');
+    bodyEl.classList.remove('detail');
+    detailEl.textContent = '';
+    var page = h('div', { class: 'page', style: 'grid-template-columns:1fr' });
+    var q = h('input', { class: 'inp', style: 'width:220px', placeholder: 'Filter…', value: kbState.q, oninput: function (e) { kbState.q = e.target.value.toLowerCase(); renderKeybinds(); var again = bodyEl.querySelector('input.inp'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } } });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Controls' }),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', html: 'Menu key<small>Opens and closes OvO Client</small>' }), keyButton(cfg('menuKey'), setMenuKey)]),
+      h('div', { class: 'hint', html: 'Red = two modules share a key. Yellow = the game also uses that key (moving or jumping). Backspace clears a key, Esc cancels.' }),
+      h('div', { class: 'btns' }, [
+        q,
+        h('button', { class: 'chip' + (kbState.boundOnly ? ' on' : ''), text: 'Only bound keys', onclick: function () { kbState.boundOnly = !kbState.boundOnly; renderKeybinds(); } }),
+        h('button', { class: 'btn', text: 'Reset to defaults', onclick: function () { if (global.confirm('Put every keybind back to its default?')) { M.resetKeybinds(); M.notify('Keybinds', 'Back to defaults', 'info'); } } }),
+        h('button', { class: 'btn bad', text: 'Clear all', onclick: function () { if (global.confirm('Remove every keybind?')) { M.clearKeybinds(); M.notify('Keybinds', 'All cleared', 'info'); } } })
+      ])
+    ]));
+    var table = h('div', { class: 'kbtable' });
+    CATEGORIES.forEach(function (cat) {
+      var rows = all.filter(function (m) {
+        return m.category === cat && (!kbState.boundOnly || m.keybind) && (!kbState.q || (m.name + ' ' + keyName(m.keybind)).toLowerCase().indexOf(kbState.q) !== -1);
+      });
+      if (!rows.length) return;
+      table.appendChild(h('div', { class: 'kbcat', text: cat }));
+      rows.forEach(function (m) {
+        var cls = 'kbrow' + (m.keybind && count[m.keybind] > 1 ? ' conflict' : m.keybind && GAME_KEYS[m.keybind] ? ' game' : '');
+        var mode = m.kind === 'toggle'
+          ? seg(['toggle', 'hold'], m.bindMode, function (v) { M.setBindMode(m.id, v); }, { toggle: 'Toggle', hold: 'Hold' })
+          : h('span', { class: 'tag act', text: 'Action' });
+        table.appendChild(h('div', { class: cls }, [
+          h('div', { class: 'nm2', html: escapeHtml(m.name) + (m.keybind && count[m.keybind] > 1 ? '<small style="color:#ff8f8f">Same key as another module</small>' : m.keybind && GAME_KEYS[m.keybind] ? '<small style="color:#ffd166">The game uses this key too</small>' : '') }),
+          keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); }),
+          mode,
+          h('button', { class: 'iconbtn', style: 'width:26px;height:26px', title: 'Clear', html: icon('Close', 12), onclick: function () { M.setKeybind(m.id, ''); } })
+        ]));
+      });
+    });
+    page.appendChild(table);
+    if (bodyEl.firstChild !== page) bodyEl.replaceChild(page, bodyEl.firstChild);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Page panels other files can add (Skins gallery, custom maps…)
+  // ---------------------------------------------------------------------------
+  var extras = {};
+  function addExtra(page, fn) { (extras[page] = extras[page] || []).push(fn); queueRender(); }
+
+  // ---------------------------------------------------------------------------
   // Client settings page
   // ---------------------------------------------------------------------------
   function setMenuKey(code) { if (code) setCfg('menuKey', code); }
@@ -2162,6 +2379,34 @@
       extra
     ]));
 
+    var PROFILE_KEY = 'ovoModLoader:profiles';
+    var profiles = {};
+    try { profiles = JSON.parse(global.localStorage.getItem(PROFILE_KEY)) || {}; } catch (e) { profiles = {}; }
+    function saveProfiles() { try { global.localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles)); } catch (e) { M.notify('Profiles', 'Could not save', 'error'); } }
+    var pname = h('input', { class: 'inp', style: 'flex:1', placeholder: 'Profile name (e.g. Speedrun, Chill)' });
+    var plist = h('div', { class: 'col' });
+    Object.keys(profiles).sort().forEach(function (name) {
+      plist.appendChild(h('div', { class: 'listrow' }, [
+        h('div', { class: 'grow' }, [h('b', { text: name })]),
+        h('button', { class: 'btn pri', text: 'Load', onclick: function () { try { M.importConfig(profiles[name]); applyTheme(); M.notify('Profile', name + ' loaded', 'info'); render(); } catch (e) { M.notify('Profile', e.message, 'error'); } } }),
+        h('button', { class: 'btn bad', text: 'Delete', onclick: function () { delete profiles[name]; saveProfiles(); render(); } })
+      ]));
+    });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Profiles' }),
+      h('div', { class: 'hint', text: 'Save your whole setup (modules, settings, keybinds, theme) under a name and switch between setups in one click.' }),
+      h('div', { class: 'row' }, [pname, h('button', { class: 'btn pri', text: 'Save current', onclick: function () {
+        var n = pname.value.trim(); if (!n) return M.notify('Profiles', 'Type a name first', 'error');
+        profiles[n] = M.exportConfig(); saveProfiles(); M.notify('Profile', n + ' saved', 'info'); render();
+      } })]),
+      plist
+    ]));
+
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: "What's new in " + M.version }),
+      h('div', { class: 'hint', html: CHANGELOG.map(function (l) { return '• ' + escapeHtml(l); }).join('<br>') })
+    ]));
+
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'About' }),
       h('div', { class: 'hint', html: 'OvO Client · Mod Loader ' + M.version + ' · ' + M.list().length + ' modules<br>Game version: ' + escapeHtml(M.game.version || 'unknown') + '<br>Fan-made. Not affiliated with Dedra Games.' })
@@ -2230,10 +2475,20 @@
   M.on('modChanged', queueRender);
   M.on('keybindChanged', queueRender);
   M.on('configLoaded', function () { applyTheme(); queueRender(); });
-  M.on('modToggled', function (m) { toast(m.name, m.enabled ? 'Enabled' : 'Disabled', m.enabled ? 'on' : 'off'); });
+  function pushRecent(id) { var r = recent(); var i = r.indexOf(id); if (i >= 0) r.splice(i, 1); r.unshift(id); r.length = Math.min(r.length, 12); M._save(); }
+  M.on('modToggled', function (m) { if (m.enabled) pushRecent(m.id); toast(m.name, m.enabled ? 'Enabled' : 'Disabled', m.enabled ? 'on' : 'off'); });
+  M.on('modRan', function (m) { pushRecent(m.id); });
   M.on('notify', function (n) { toast(n.title, n.text, n.kind); });
 
-  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go };
+  var ui = { h: h, icon: icon, keyName: keyName, seg: seg, keyButton: keyButton, toast: toast, render: function () { queueRender(); }, escape: escapeHtml };
+  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go, addExtra: addExtra, ui: ui };
+  setTimeout(function () {
+    if (store.client.lastVersion !== M.version) {
+      var first = !store.client.lastVersion;
+      store.client.lastVersion = M.version; M._save();
+      toast(first ? 'Welcome to OvO Client ' + M.version : 'Updated to ' + M.version, first ? 'Press ' + keyName(cfg('menuKey')) + ' to open the menu' : "See what's new in Client Settings", 'info');
+    }
+  }, 1500);
   M.menu = M.client; // backward compatibility
 
   if (document.body) build();
@@ -3548,6 +3803,610 @@
       });
     }
   });
+})();
+
+})();
+
+// ----- mods/skins.js -----
+;(function(){
+// OvO Client - Skins: equip any OvO skin, plus cosmetics drawn on your character
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Skins';
+  function store() { var c = M._store.client; return c; }
+
+  // ---------------------------------------------------------------------------
+  // Skin picker backend (used by the Skins page in the menu)
+  // ---------------------------------------------------------------------------
+  var NAMES = { '': 'Default', 'ovo+': 'OvO+', amongus: 'Among Us', dknight: 'Dark Knight', lknight: 'Light Knight', thefall: 'The Fall', theliljoker: 'The Lil Joker', fl1ckd: 'Fl1ckd', cmg: 'Coolmath', shyguy: 'Shy Guy', ctd: 'CTD', ov: 'OV', materwelon: 'Watermelon', erigato: 'Erigato' };
+  function nice(id) { return NAMES.hasOwnProperty(id) ? NAMES[id] : id.charAt(0).toUpperCase() + id.slice(1); }
+
+  M.skins = {
+    available: function () { return O() && O().skins.available(); },
+    list: function () { return [''].concat(O().skins.list()); },
+    name: nice,
+    /** Skin picked in OvO Client (null = leave the game's own skin alone). */
+    chosen: function () { return store().hasOwnProperty('skin') ? store().skin : null; },
+    current: function () { return O().skins.current(); },
+    equip: function (id, opts) {
+      store().skin = id; M._save();
+      var ok = O().skins.equip(id, !!(opts && opts.save));
+      M.emit('skinChanged', id);
+      return ok;
+    },
+    reset: function () { delete store().skin; M._save(); O().skins.equip(O().skins.current() || ''); M.emit('skinChanged', null); },
+    preview: function (id, part) { return O().skins.preview(id, part); }
+  };
+
+  // Re-apply the chosen skin whenever a level (re)starts.
+  function reapply() {
+    var id = M.skins.chosen();
+    if (id === null || !O() || !O().skins.available()) return;
+    setTimeout(function () { O().skins.equip(id, false); }, 40);
+  }
+  M.on('levelStart', reapply);
+  M.on('layoutChanged', reapply);
+
+  // ---------------------------------------------------------------------------
+  // Helpers for drawing on the player's head
+  // ---------------------------------------------------------------------------
+  function headBox() {
+    var o = O(), h = o.instances(['head'])[0];
+    if (!h || !h.layer || h.visible === false) return null;
+    if (h.update_bbox) h.update_bbox();
+    var b = h.bbox, L = h.layer;
+    var tl = o.toScreen(L, b.left, b.top), br = o.toScreen(L, b.right, b.bottom);
+    if (!tl || !br) return null;
+    return { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2, w: br.x - tl.x, h: br.y - tl.y, top: tl.y, angle: h.angle || 0 };
+  }
+  function draw(ctx, fn, order) { ctx.onCleanup(O().onDraw(fn, order)); }
+  function shade(hex, k) {
+    var n = parseInt(String(hex).replace('#', ''), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    function c(v) { return Math.max(0, Math.min(255, Math.round(v * k))); }
+    return 'rgb(' + c(r) + ',' + c(g) + ',' + c(b) + ')';
+  }
+
+  var HATS = {
+    crown: function (g, s, col) {
+      g.fillStyle = col; g.strokeStyle = shade(col, 0.6); g.lineWidth = s * 0.04;
+      g.beginPath(); g.moveTo(-s * 0.45, 0); g.lineTo(-s * 0.45, -s * 0.42); g.lineTo(-s * 0.22, -s * 0.2); g.lineTo(0, -s * 0.5); g.lineTo(s * 0.22, -s * 0.2); g.lineTo(s * 0.45, -s * 0.42); g.lineTo(s * 0.45, 0); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#ff4d6d'; g.beginPath(); g.arc(0, -s * 0.14, s * 0.07, 0, 6.283); g.fill();
+    },
+    tophat: function (g, s, col) {
+      g.fillStyle = col; g.fillRect(-s * 0.55, -s * 0.06, s * 1.1, s * 0.1); g.fillRect(-s * 0.35, -s * 0.66, s * 0.7, s * 0.62);
+      g.fillStyle = '#ff4d6d'; g.fillRect(-s * 0.35, -s * 0.18, s * 0.7, s * 0.1);
+    },
+    party: function (g, s, col) {
+      g.fillStyle = col; g.beginPath(); g.moveTo(-s * 0.32, 0); g.lineTo(0, -s * 0.8); g.lineTo(s * 0.32, 0); g.closePath(); g.fill();
+      g.fillStyle = '#fff'; for (var i = 0; i < 3; i++) { g.beginPath(); g.arc(-s * 0.12 + i * s * 0.1, -s * 0.2 - i * s * 0.18, s * 0.05, 0, 6.283); g.fill(); }
+      g.fillStyle = '#ffd166'; g.beginPath(); g.arc(0, -s * 0.82, s * 0.09, 0, 6.283); g.fill();
+    },
+    halo: function (g, s, col) {
+      g.strokeStyle = col; g.lineWidth = s * 0.08; g.shadowColor = col; g.shadowBlur = 12;
+      g.beginPath(); g.ellipse(0, -s * 0.3, s * 0.42, s * 0.12, 0, 0, 6.283); g.stroke();
+    },
+    horns: function (g, s, col) {
+      g.fillStyle = col;
+      [-1, 1].forEach(function (d) { g.beginPath(); g.moveTo(d * s * 0.22, s * 0.05); g.quadraticCurveTo(d * s * 0.55, -s * 0.1, d * s * 0.5, -s * 0.55); g.quadraticCurveTo(d * s * 0.38, -s * 0.15, d * s * 0.08, -s * 0.02); g.closePath(); g.fill(); });
+    },
+    cap: function (g, s, col) {
+      g.fillStyle = col; g.beginPath(); g.arc(0, 0, s * 0.48, Math.PI, 0); g.fill();
+      g.fillStyle = shade(col, 0.7); g.fillRect(0, -s * 0.06, s * 0.75, s * 0.1);
+    },
+    wizard: function (g, s, col) {
+      g.fillStyle = col; g.beginPath(); g.moveTo(-s * 0.6, 0); g.lineTo(s * 0.6, 0); g.lineTo(s * 0.1, -s * 0.15); g.lineTo(-s * 0.15, -s * 1); g.lineTo(-s * 0.15, -s * 0.15); g.closePath(); g.fill();
+      g.fillStyle = '#ffd166'; g.font = Math.round(s * 0.3) + 'px sans-serif'; g.textAlign = 'center'; g.fillText('★', -s * 0.05, -s * 0.3);
+    },
+    catears: function (g, s, col) {
+      g.fillStyle = col;
+      [-1, 1].forEach(function (d) { g.beginPath(); g.moveTo(d * s * 0.12, -s * 0.02); g.lineTo(d * s * 0.38, -s * 0.5); g.lineTo(d * s * 0.48, -s * 0.02); g.closePath(); g.fill(); });
+      g.fillStyle = '#ffb3c6';
+      [-1, 1].forEach(function (d) { g.beginPath(); g.moveTo(d * s * 0.2, -s * 0.05); g.lineTo(d * s * 0.37, -s * 0.36); g.lineTo(d * s * 0.42, -s * 0.05); g.closePath(); g.fill(); });
+    },
+    propeller: function (g, s, col, t) {
+      g.fillStyle = col; g.beginPath(); g.arc(0, 0, s * 0.45, Math.PI, 0); g.fill();
+      g.fillStyle = '#444'; g.fillRect(-s * 0.03, -s * 0.62, s * 0.06, s * 0.2);
+      var w = Math.cos(t * 25) * s * 0.5;
+      g.fillStyle = '#ff4d6d'; g.fillRect(-Math.abs(w), -s * 0.66, Math.abs(w), s * 0.07); g.fillStyle = '#22d3ee'; g.fillRect(0, -s * 0.66, Math.abs(w), s * 0.07);
+    },
+    santa: function (g, s, col) {
+      g.fillStyle = col; g.beginPath(); g.moveTo(-s * 0.45, 0); g.quadraticCurveTo(0, -s * 0.9, s * 0.6, -s * 0.35); g.lineTo(s * 0.45, 0); g.closePath(); g.fill();
+      g.fillStyle = '#fff'; g.fillRect(-s * 0.5, -s * 0.08, s * 1, s * 0.14); g.beginPath(); g.arc(s * 0.62, -s * 0.33, s * 0.11, 0, 6.283); g.fill();
+    }
+  };
+  var HAT_DEFAULT_COLORS = { crown: '#ffd166', tophat: '#1f2937', party: '#7c5cff', halo: '#fde68a', horns: '#ef4444', cap: '#3b82f6', wizard: '#6d28d9', catears: '#111827', propeller: '#3b82f6', santa: '#dc2626' };
+
+  M.register({
+    id: 'hat', name: 'Hats', category: CAT,
+    description: 'Put a hat on your character: crown, top hat, party hat, halo, horns and more.',
+    settings: {
+      hat: { type: 'select', label: 'Hat', default: 'crown', options: [
+        { value: 'crown', label: '👑 Crown' }, { value: 'tophat', label: '🎩 Top hat' }, { value: 'party', label: '🥳 Party hat' }, { value: 'halo', label: '😇 Halo' },
+        { value: 'horns', label: '😈 Horns' }, { value: 'cap', label: '🧢 Cap' }, { value: 'wizard', label: '🧙 Wizard hat' }, { value: 'catears', label: '🐱 Cat ears' },
+        { value: 'propeller', label: '🚁 Propeller hat' }, { value: 'santa', label: '🎅 Santa hat' }] },
+      custom: { type: 'toggle', label: 'Use my own color', default: false },
+      color: { type: 'color', label: 'Hat color', default: '#ffd166', showIf: 'custom' },
+      size: { type: 'slider', label: 'Size', default: 1, min: 0.5, max: 2.5, step: 0.05, unit: '×' }
+    },
+    onEnable: function (ctx) {
+      draw(ctx, function (g) {
+        var h = headBox(); if (!h) return;
+        var kind = ctx.get('hat'), fn = HATS[kind]; if (!fn) return;
+        var s = Math.max(h.w, h.h) * ctx.get('size');
+        g.translate(h.x, h.top + h.h * 0.12); g.rotate(h.angle);
+        fn(g, s, ctx.get('custom') ? ctx.get('color') : HAT_DEFAULT_COLORS[kind], performance.now() / 1000);
+      }, 30);
+    }
+  });
+
+  M.register({
+    id: 'face-acc', name: 'Face Accessories', category: CAT,
+    description: 'Sunglasses, a mustache, a monocle or a clown nose.',
+    settings: {
+      item: { type: 'select', label: 'Accessory', default: 'shades', options: [{ value: 'shades', label: '😎 Sunglasses' }, { value: 'mustache', label: '🥸 Mustache' }, { value: 'monocle', label: '🧐 Monocle' }, { value: 'nose', label: '🤡 Clown nose' }, { value: 'mask', label: '🦹 Hero mask' }] },
+      color: { type: 'color', label: 'Color', default: '#111111' },
+      size: { type: 'slider', label: 'Size', default: 1, min: 0.5, max: 2, step: 0.05, unit: '×' }
+    },
+    onEnable: function (ctx) {
+      draw(ctx, function (g) {
+        var h = headBox(); if (!h) return;
+        var s = Math.max(h.w, h.h) * ctx.get('size'), col = ctx.get('color'), it = ctx.get('item');
+        g.translate(h.x, h.y); g.rotate(h.angle);
+        if (it === 'shades') { g.fillStyle = col; g.fillRect(-s * 0.42, -s * 0.12, s * 0.36, s * 0.2); g.fillRect(s * 0.06, -s * 0.12, s * 0.36, s * 0.2); g.fillRect(-s * 0.06, -s * 0.08, s * 0.12, s * 0.05); g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(-s * 0.38, -s * 0.1, s * 0.1, s * 0.05); }
+        else if (it === 'mustache') { g.fillStyle = col; g.beginPath(); g.ellipse(-s * 0.13, s * 0.18, s * 0.16, s * 0.07, 0.3, 0, 6.283); g.ellipse(s * 0.13, s * 0.18, s * 0.16, s * 0.07, -0.3, 0, 6.283); g.fill(); }
+        else if (it === 'monocle') { g.strokeStyle = '#d4a017'; g.lineWidth = s * 0.04; g.beginPath(); g.arc(s * 0.16, -s * 0.03, s * 0.14, 0, 6.283); g.stroke(); g.beginPath(); g.moveTo(s * 0.3, 0); g.lineTo(s * 0.34, s * 0.45); g.stroke(); }
+        else if (it === 'nose') { g.fillStyle = '#ef4444'; g.beginPath(); g.arc(0, s * 0.06, s * 0.11, 0, 6.283); g.fill(); g.fillStyle = 'rgba(255,255,255,.6)'; g.beginPath(); g.arc(-s * 0.03, s * 0.03, s * 0.03, 0, 6.283); g.fill(); }
+        else if (it === 'mask') { g.fillStyle = col; g.beginPath(); g.ellipse(0, -s * 0.04, s * 0.48, s * 0.15, 0, 0, 6.283); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.ellipse(-s * 0.18, -s * 0.04, s * 0.09, s * 0.06, 0, 0, 6.283); g.ellipse(s * 0.18, -s * 0.04, s * 0.09, s * 0.06, 0, 0, 6.283); g.fill(); }
+      }, 31);
+    }
+  });
+
+  M.register({
+    id: 'cape', name: 'Cape', category: CAT,
+    description: 'A flowing superhero cape that streams behind you as you move.',
+    settings: { color: { type: 'color', label: 'Color', default: '#dc2626' }, length: { type: 'slider', label: 'Length', default: 1, min: 0.5, max: 2, step: 0.05, unit: '×' } },
+    onEnable: function (ctx) {
+      var sway = 0;
+      draw(ctx, function (g, info) {
+        var o = O(), h = headBox(), b = o.platform(); if (!h || !b || !info.player) return;
+        var c = o.center(info.player); if (!c) return;
+        var dir = b.dx > 20 ? -1 : b.dx < -20 ? 1 : (sway < 0 ? -1 : 1);
+        sway += ((dir * Math.min(1, Math.abs(b.dx) / 330 + 0.25)) - sway) * 0.1;
+        var len = h.h * 2.4 * ctx.get('length'), top = h.top + h.h, t = performance.now() / 200;
+        var tipX = c.x + sway * len * 0.9, tipY = top + len * (1 - Math.abs(sway) * 0.45) + Math.sin(t) * 3;
+        g.globalAlpha = 0.92; g.fillStyle = ctx.get('color');
+        g.beginPath(); g.moveTo(c.x - h.w * 0.35, top); g.lineTo(c.x + h.w * 0.35, top);
+        g.quadraticCurveTo(tipX + h.w * 0.6 + Math.sin(t) * 4, (top + tipY) / 2, tipX + h.w * 0.5, tipY);
+        g.lineTo(tipX - h.w * 0.5, tipY); g.quadraticCurveTo(tipX - h.w * 0.4, (top + tipY) / 2, c.x - h.w * 0.35, top); g.closePath(); g.fill();
+      }, -6);
+    }
+  });
+
+  M.register({
+    id: 'player-outline', name: 'Player Outline', category: CAT,
+    description: 'A glowing outline around your whole character, so you never lose track of yourself.',
+    settings: { color: { type: 'color', label: 'Color', default: '#22d3ee' }, width: { type: 'slider', label: 'Thickness', default: 2.5, min: 1, max: 8, step: 0.5, unit: 'px' }, rainbow: { type: 'toggle', label: 'Rainbow', default: false } },
+    onEnable: function (ctx) {
+      draw(ctx, function (g) {
+        var o = O(), col = ctx.get('rainbow') ? 'hsl(' + ((performance.now() / 8) % 360) + ',95%,60%)' : ctx.get('color');
+        g.shadowColor = col; g.shadowBlur = 10;
+        o.playerParts().forEach(function (p) { if (p.visible === false || p.opacity === 0) return; var pts = o.outline(p); if (pts) o.drawPoly(g, pts, col, null, ctx.get('width')); });
+      }, 29);
+    }
+  });
+
+  M.register({
+    id: 'skin-cycler', name: 'Skin Cycler', category: CAT,
+    description: 'Switches to the next skin every few seconds. Your normal skin comes back when you turn it off.',
+    settings: { every: { type: 'slider', label: 'Change every', default: 2, min: 0.25, max: 20, step: 0.25, unit: ' s' } },
+    onEnable: function (ctx) {
+      var t = 0, i = 0;
+      ctx.on('tick', function (dt) {
+        t += dt; if (t < ctx.get('every')) return; t = 0;
+        var list = M.skins.list(); if (list.length < 2) return;
+        i = (i + 1) % list.length; O().skins.equip(list[i], false);
+      });
+      ctx.onCleanup(function () { var c = M.skins.chosen(); O().skins.equip(c === null ? O().skins.current() : c, false); });
+    }
+  });
+
+  M.register({
+    id: 'random-skin', name: 'Random Skin Each Level', category: CAT,
+    description: 'Every level you start wearing a surprise skin.',
+    onEnable: function (ctx) {
+      function pick() { var list = M.skins.list(); if (list.length) setTimeout(function () { var id = list[(Math.random() * list.length) | 0]; O().skins.equip(id, false); ctx.notify('Skin: ' + nice(id)); }, 80); }
+      ctx.on('layoutChanged', pick);
+      pick();
+      ctx.onCleanup(function () { var c = M.skins.chosen(); O().skins.equip(c === null ? O().skins.current() : c, false); });
+    }
+  });
+})();
+
+// =============================================================================
+// Custom skins: paint over body parts, mix parts, add cosmetics, share as a code
+// =============================================================================
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var PARTS = ['head', 'body', 'leftarm', 'rightarm', 'lefthand', 'righthand', 'leftleg', 'rightleg', 'leftfoot', 'rightfoot'];
+  var PART_NAMES = { head: 'Head', body: 'Body', leftarm: 'L arm', rightarm: 'R arm', lefthand: 'L hand', righthand: 'R hand', leftleg: 'L leg', rightleg: 'R leg', leftfoot: 'L foot', rightfoot: 'R foot' };
+  var RES = { head: [48, 48], body: [16, 32] };
+  function res(part) { return RES[part] || [8, 16]; }
+  function lib() { var d = M._store.data; d.skinLib = d.skinLib || {}; return d.skinLib; }
+  function client() { return M._store.client; }
+
+  /** Live body-part instances keyed by part name. */
+  function partInstances() {
+    var out = {};
+    O().playerParts().forEach(function (inst) {
+      var b = inst.behaviorSkins && inst.behaviorSkins[0];
+      var part = b && b.properties && b.properties[2];
+      if (part && PARTS.indexOf(part) !== -1) (out[part] = out[part] || []).push(inst);
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Paint layer: draws painted images over body parts, hiding the originals
+  // ---------------------------------------------------------------------------
+  var paintImgs = {}; // part -> HTMLCanvasElement | HTMLImageElement
+  function setPaints(map) {
+    paintImgs = {};
+    Object.keys(map || {}).forEach(function (part) {
+      var v = map[part];
+      if (!v) return;
+      if (typeof v === 'string') { var im = new Image(); im.src = v; paintImgs[part] = im; }
+      else paintImgs[part] = v;
+    });
+    O() && O().redraw();
+  }
+  M.skins.setPaints = setPaints;
+
+  var hidden = [];
+  function hookPaint() {
+    O().onBeforeDraw(function () {
+      hidden.forEach(function (i) { O().restore(i, 'opacity'); });
+      hidden = [];
+      if (!Object.keys(paintImgs).length) return;
+      var parts = partInstances();
+      Object.keys(paintImgs).forEach(function (part) {
+        (parts[part] || []).forEach(function (inst) { O().base(inst, 'opacity'); inst.opacity = 0; hidden.push(inst); });
+      });
+    });
+    O().onDraw(function (g, info) {
+      if (!Object.keys(paintImgs).length || !info.player) return;
+      var parts = partInstances(), list = [];
+      Object.keys(paintImgs).forEach(function (part) { (parts[part] || []).forEach(function (inst) { list.push([part, inst]); }); });
+      list.sort(function (a, b) { return a[1].layer.instances.indexOf(a[1]) - b[1].layer.instances.indexOf(b[1]); });
+      var dpr = window.devicePixelRatio || 1;
+      g.imageSmoothingEnabled = false;
+      list.forEach(function (pi) {
+        var img = paintImgs[pi[0]], inst = pi[1];
+        if (!img || (img.complete === false) || !inst.layer || inst.visible === false) return;
+        if (inst.update_bbox) inst.update_bbox();
+        var q = inst.bquad, L = inst.layer;
+        var tl = O().toScreen(L, q.tlx, q.tly), tr = O().toScreen(L, q.trx, q.try_), bl = O().toScreen(L, q.blx, q.bly);
+        if (!tl || !tr || !bl) return;
+        var w = img.width, h = img.height;
+        g.setTransform(dpr * (tr.x - tl.x) / w, dpr * (tr.y - tl.y) / w, dpr * (bl.x - tl.x) / h, dpr * (bl.y - tl.y) / h, dpr * tl.x, dpr * tl.y);
+        g.drawImage(img, 0, 0, w, h);
+      });
+    }, 27);
+  }
+  hookPaint();
+
+  // ---------------------------------------------------------------------------
+  // Wearing a custom skin
+  // ---------------------------------------------------------------------------
+  var COSMETIC = {
+    hat: function (d) { if (!d) return M.disable('hat', { silent: true }); M.setSetting('hat', 'hat', d.type); M.setSetting('hat', 'custom', true); M.setSetting('hat', 'color', d.color); if (d.size) M.setSetting('hat', 'size', d.size); M.enable('hat', { silent: true }); },
+    face: function (d) { if (!d) return M.disable('face-acc', { silent: true }); M.setSetting('face-acc', 'item', d.item); M.setSetting('face-acc', 'color', d.color); M.enable('face-acc', { silent: true }); },
+    cape: function (d) { if (!d) return M.disable('cape', { silent: true }); M.setSetting('cape', 'color', d.color); M.enable('cape', { silent: true }); },
+    outline: function (d) { if (!d) return M.disable('player-outline', { silent: true }); M.setSetting('player-outline', 'color', d.color); M.setSetting('player-outline', 'rainbow', !!d.rainbow); M.enable('player-outline', { silent: true }); }
+  };
+  function partsMap(def) {
+    var map = {}, any = false;
+    PARTS.forEach(function (p) { map[p] = (def.parts && def.parts[p]) || ''; if (map[p]) any = true; });
+    return any ? map : '';
+  }
+  function wear(def, opts) {
+    client().skin = partsMap(def);
+    client().paints = def.paints || {};
+    client().customSkin = def.name || 'Custom';
+    M._save();
+    O().skins.equip(client().skin, false);
+    setPaints(def.paints);
+    if (!(opts && opts.keepCosmetics)) Object.keys(COSMETIC).forEach(function (k) { COSMETIC[k](def[k] || null); });
+    M.emit('skinChanged', def);
+  }
+  M.skins.wearCustom = wear;
+  M.skins.customName = function () { return client().customSkin || null; };
+  var baseEquip = M.skins.equip;
+  M.skins.equip = function (id, opts) { client().paints = {}; delete client().customSkin; setPaints({}); return baseEquip(id, opts); };
+  var baseReset = M.skins.reset;
+  M.skins.reset = function () { client().paints = {}; delete client().customSkin; M._save(); setPaints({}); return baseReset(); };
+
+  // restore paints after reload
+  M.on('ovoReady', function () { setPaints(client().paints || {}); });
+  if (O().hooked()) setPaints(client().paints || {});
+
+  M.skins.library = function () { return lib(); };
+  M.skins.save = function (def) { def.id = def.id || ('s' + Date.now().toString(36)); lib()[def.id] = def; M._save(); return def.id; };
+  M.skins.remove = function (id) { delete lib()[id]; M._save(); };
+  M.skins.toCode = function (def) { var d = Object.assign({}, def); delete d.id; return M.codec.encode('skin', d); };
+  M.skins.fromCode = function (code) {
+    var r = M.codec.decode(code);
+    if (r.kind !== 'skin') throw new Error('That is a ' + r.kind + ' code, not a skin code.');
+    var d = r.data || {}; d.name = String(d.name || 'Imported skin').slice(0, 40);
+    return d;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Skins page: gallery + my skins + skin maker (paint / mix / extras)
+  // ---------------------------------------------------------------------------
+  var editing = null;   // def being edited
+  var canvases = {};    // part -> working canvas
+  var ed = { part: 'head', tool: 'brush', size: 1, color: '#ff4d6d', mirror: false, tab: 'paint', undo: [] };
+  var PALETTE = ['#000000', '#ffffff', '#9ca3af', '#4b5563', '#ff4d6d', '#ff9f43', '#ffd166', '#a3e635', '#3ee08f', '#22d3ee', '#3b82f6', '#7c5cff', '#d946ef', '#f472b6', '#8b5a2b', '#fcd5b5'];
+  var HAT_OPTS = [['', 'None'], ['crown', '👑 Crown'], ['tophat', '🎩 Top hat'], ['party', '🥳 Party'], ['halo', '😇 Halo'], ['horns', '😈 Horns'], ['cap', '🧢 Cap'], ['wizard', '🧙 Wizard'], ['catears', '🐱 Cat ears'], ['propeller', '🚁 Propeller'], ['santa', '🎅 Santa']];
+  var FACE_OPTS = [['', 'None'], ['shades', '😎 Sunglasses'], ['mustache', '🥸 Mustache'], ['monocle', '🧐 Monocle'], ['nose', '🤡 Clown nose'], ['mask', '🦹 Hero mask']];
+
+  function baseFor(part) {
+    var r = res(part), cv = document.createElement('canvas');
+    cv.width = r[0]; cv.height = r[1];
+    var g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    var inst = (partInstances()[part] || [])[0];
+    var f = inst && inst.curFrame;
+    if (f && f.texture_img) { try { g.drawImage(f.texture_img, f.offx || 0, f.offy || 0, f.width, f.height, 0, 0, r[0], r[1]); } catch (e) { /* ignore */ } }
+    return cv;
+  }
+  function canvasFor(part) {
+    if (canvases[part]) return canvases[part];
+    var r = res(part), cv = document.createElement('canvas');
+    cv.width = r[0]; cv.height = r[1];
+    var g = cv.getContext('2d');
+    var src = editing.paints && editing.paints[part];
+    if (src) { var im = new Image(); im.onload = function () { g.clearRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); M.client.ui.render(); }; im.src = src; }
+    else g.drawImage(baseFor(part), 0, 0);
+    canvases[part] = cv;
+    return cv;
+  }
+  function livePreview() {
+    var paints = {};
+    Object.keys(canvases).forEach(function (p) { if (editing.painted && editing.painted[p]) paints[p] = canvases[p]; });
+    Object.keys(editing.paints || {}).forEach(function (p) { if (!paints[p] && editing.painted && editing.painted[p]) paints[p] = editing.paints[p]; });
+    setPaints(paints);
+  }
+  function commitPaints() {
+    editing.paints = editing.paints || {};
+    Object.keys(canvases).forEach(function (p) { if (editing.painted && editing.painted[p]) editing.paints[p] = canvases[p].toDataURL('image/png'); });
+    Object.keys(editing.paints).forEach(function (p) { if (!editing.painted || !editing.painted[p]) delete editing.paints[p]; });
+  }
+  function startEdit(def) {
+    editing = JSON.parse(JSON.stringify(def || { name: 'My skin', parts: {}, paints: {}, hat: null, face: null, cape: null, outline: null }));
+    editing.painted = {};
+    Object.keys(editing.paints || {}).forEach(function (p) { editing.painted[p] = true; });
+    canvases = {}; ed.undo = [];
+    O().skins.equip(partsMap(editing), false);
+    livePreview();
+  }
+  function stopEdit() {
+    editing = null; canvases = {};
+    var c = client();
+    O().skins.equip(c.skin !== undefined ? c.skin : O().skins.current(), false);
+    setPaints(c.paints || {});
+  }
+
+  function preview(id) {
+    var cv = document.createElement('canvas'); cv.width = 56; cv.height = 56;
+    var g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    var body = M.skins.preview(id, 'body'), head = M.skins.preview(id, 'head');
+    try {
+      if (body) g.drawImage(body.img, body.sx, body.sy, body.sw, body.sh, 23, 30, 10, 22);
+      if (head) g.drawImage(head.img, head.sx, head.sy, head.sw, head.sh, 12, 2, 32, 32);
+    } catch (e) { /* not loaded yet */ }
+    return cv;
+  }
+
+  function panel(box, ui) {
+    var h = ui.h;
+    if (!M.skins.available()) {
+      box.appendChild(h('div', { class: 'sect' }, [h('h4', { text: 'Skins' }), h('div', { class: 'hint', text: 'Start a level so OvO’s skins can load, then come back here.' })]));
+      return;
+    }
+    if (editing) return maker(box, ui);
+    var chosen = M.skins.chosen(), custom = M.skins.customName();
+    // gallery
+    var tiles = h('div', { class: 'tiles' });
+    M.skins.list().forEach(function (id) {
+      var on = !custom && chosen === id;
+      var t = h('button', { class: 'tile' + (on ? ' on' : ''), title: 'Wear ' + M.skins.name(id), onclick: function () { M.skins.equip(id); M.notify('Skin', M.skins.name(id), 'info'); ui.render(); } }, [preview(id), h('span', { text: M.skins.name(id) })]);
+      tiles.appendChild(t);
+    });
+    box.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'OvO skins' }),
+      h('div', { class: 'hint', text: 'Click a skin to wear it (every skin, even locked ones). It’s only changed in OvO Client, your game save stays the same.' }),
+      tiles,
+      h('div', { class: 'btns' }, [h('button', { class: 'btn', text: 'Use my normal in-game skin', onclick: function () { M.skins.reset(); setPaints({}); ui.render(); } })])
+    ]));
+    // my skins
+    var rows = h('div', { class: 'col' });
+    var L = lib(), ids = Object.keys(L);
+    if (!ids.length) rows.appendChild(h('div', { class: 'hint', text: 'No custom skins yet. Make one, or paste a code below.' }));
+    ids.forEach(function (id) {
+      var d = L[id];
+      rows.appendChild(h('div', { class: 'listrow' }, [
+        h('div', { class: 'grow' }, [h('b', { text: d.name }), h('small', { text: Object.keys(d.paints || {}).length + ' painted part(s)' + (d.hat ? ' · hat' : '') + (d.cape ? ' · cape' : '') })]),
+        h('button', { class: 'btn pri', text: custom === d.name ? 'Wearing' : 'Wear', onclick: function () { wear(d); M.notify('Skin', d.name, 'info'); ui.render(); } }),
+        h('button', { class: 'btn', text: 'Edit', onclick: function () { startEdit(d); ui.render(); } }),
+        h('button', { class: 'btn', text: 'Copy code', onclick: function () { var c = M.skins.toCode(d); try { navigator.clipboard.writeText(c); M.notify('Skin code copied', d.name, 'info'); } catch (e) { window.prompt('Copy this code:', c); } } }),
+        h('button', { class: 'btn bad', text: 'Delete', onclick: function () { if (window.confirm('Delete ' + d.name + '?')) { M.skins.remove(id); ui.render(); } } })
+      ]));
+    });
+    var codeIn = h('input', { class: 'inp', style: 'flex:1;width:auto', placeholder: 'Paste a skin code (OVOSKIN-…)' });
+    box.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'My custom skins' }),
+      rows,
+      h('div', { class: 'btns' }, [h('button', { class: 'btn pri', text: '+ New custom skin (paint)', onclick: function () { startEdit(null); ui.render(); } })]),
+      h('div', { class: 'row' }, [codeIn, h('button', { class: 'btn', text: 'Import', onclick: function () {
+        try { var d = M.skins.fromCode(codeIn.value); M.skins.save(d); wear(d); M.notify('Skin imported', d.name, 'on'); ui.render(); } catch (e) { M.notify('Import failed', e.message, 'error'); }
+      } })])
+    ]));
+  }
+
+  function maker(box, ui) {
+    var h = ui.h;
+    var name = h('input', { class: 'inp', style: 'flex:1;width:auto', value: editing.name, oninput: function (e) { editing.name = e.target.value.slice(0, 40); } });
+    var tabs = ui.seg([{ value: 'paint', label: '🖌 Paint' }, { value: 'mix', label: '🧩 Mix parts' }, { value: 'extras', label: '🎩 Extras' }], ed.tab, function (v) { ed.tab = v; ui.render(); });
+    box.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Skin maker' }),
+      h('div', { class: 'row' }, [name]),
+      tabs
+    ]));
+    if (ed.tab === 'paint') paintTab(box, ui);
+    else if (ed.tab === 'mix') mixTab(box, ui);
+    else extrasTab(box, ui);
+    box.appendChild(h('div', { class: 'btns' }, [
+      h('button', { class: 'btn pri', text: 'Save & wear', onclick: function () {
+        commitPaints(); var def = JSON.parse(JSON.stringify(editing)); delete def.painted;
+        M.skins.save(def); editing = null; canvases = {}; wear(def); M.notify('Skin saved', def.name, 'on'); ui.render();
+      } }),
+      h('button', { class: 'btn', text: 'Copy code', onclick: function () {
+        commitPaints(); var def = JSON.parse(JSON.stringify(editing)); delete def.painted; delete def.id;
+        var c = M.skins.toCode(def); try { navigator.clipboard.writeText(c); M.notify('Skin code copied', c.length + ' characters', 'info'); } catch (e) { window.prompt('Copy this code:', c); }
+      } }),
+      h('button', { class: 'btn bad', text: 'Cancel', onclick: function () { stopEdit(); ui.render(); } })
+    ]));
+  }
+
+  function paintTab(box, ui) {
+    var h = ui.h, part = ed.part, cv = canvasFor(part), r = res(part);
+    var zoom = Math.max(4, Math.floor(Math.min(300 / r[0], 300 / r[1])));
+    var view = document.createElement('canvas');
+    view.width = r[0] * zoom; view.height = r[1] * zoom;
+    view.style.cssText = 'border-radius:10px;border:1px solid var(--line);cursor:crosshair;touch-action:none;image-rendering:pixelated;background:repeating-conic-gradient(#2a3140 0 25%,#1d2330 0 50%) 0 0/16px 16px';
+    var vg = view.getContext('2d');
+    function redraw() {
+      vg.imageSmoothingEnabled = false;
+      vg.clearRect(0, 0, view.width, view.height);
+      vg.drawImage(cv, 0, 0, view.width, view.height);
+      vg.strokeStyle = 'rgba(255,255,255,.08)'; vg.lineWidth = 1;
+      for (var x = 0; x <= r[0]; x++) { vg.beginPath(); vg.moveTo(x * zoom + 0.5, 0); vg.lineTo(x * zoom + 0.5, view.height); vg.stroke(); }
+      for (var y = 0; y <= r[1]; y++) { vg.beginPath(); vg.moveTo(0, y * zoom + 0.5); vg.lineTo(view.width, y * zoom + 0.5); vg.stroke(); }
+    }
+    redraw();
+    var g = cv.getContext('2d');
+    function pushUndo() { ed.undo.push({ part: part, data: g.getImageData(0, 0, r[0], r[1]) }); if (ed.undo.length > 40) ed.undo.shift(); }
+    function plot(px, py) {
+      var s = ed.size, pts = [[px, py]];
+      if (ed.mirror) pts.push([r[0] - 1 - px - (s - 1), py]);
+      pts.forEach(function (p) {
+        for (var dx = 0; dx < s; dx++) for (var dy = 0; dy < s; dy++) {
+          var x = p[0] + dx, y = p[1] + dy;
+          if (x < 0 || y < 0 || x >= r[0] || y >= r[1]) continue;
+          if (ed.tool === 'eraser') g.clearRect(x, y, 1, 1);
+          else { g.fillStyle = ed.color; g.fillRect(x, y, 1, 1); }
+        }
+      });
+    }
+    function fill(px, py) {
+      var img = g.getImageData(0, 0, r[0], r[1]), d = img.data, i0 = (py * r[0] + px) * 4;
+      var target = [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]];
+      var n = parseInt(ed.color.slice(1), 16), col = [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+      if (target.join() === col.join()) return;
+      var stack = [[px, py]], seen = {};
+      while (stack.length) {
+        var p = stack.pop(), x = p[0], y = p[1], k = y * r[0] + x;
+        if (x < 0 || y < 0 || x >= r[0] || y >= r[1] || seen[k]) continue;
+        seen[k] = 1;
+        var i = k * 4;
+        if (d[i] !== target[0] || d[i + 1] !== target[1] || d[i + 2] !== target[2] || d[i + 3] !== target[3]) continue;
+        d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255;
+        stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+      }
+      g.putImageData(img, 0, 0);
+    }
+    function cell(e) { var b = view.getBoundingClientRect(); return [Math.floor((e.clientX - b.left) / b.width * r[0]), Math.floor((e.clientY - b.top) / b.height * r[1])]; }
+    var down = false;
+    function act(e, first) {
+      var c = cell(e);
+      if (ed.tool === 'picker') {
+        var px = g.getImageData(c[0], c[1], 1, 1).data;
+        if (px[3]) { ed.color = '#' + [px[0], px[1], px[2]].map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join(''); ed.tool = 'brush'; ui.render(); }
+        return;
+      }
+      if (first) pushUndo();
+      if (ed.tool === 'fill') { if (first) fill(c[0], c[1]); } else plot(c[0], c[1]);
+      editing.painted[part] = true;
+      redraw(); livePreview();
+    }
+    view.addEventListener('pointerdown', function (e) { down = true; view.setPointerCapture(e.pointerId); act(e, true); });
+    view.addEventListener('pointermove', function (e) { if (down) act(e, false); });
+    view.addEventListener('pointerup', function () { down = false; });
+
+    var partBtns = h('div', { class: 'seg' });
+    PARTS.forEach(function (p) {
+      partBtns.appendChild(h('button', { class: p === part ? 'on' : '', text: PART_NAMES[p] + (editing.painted[p] ? ' •' : ''), onclick: function () { ed.part = p; ui.render(); } }));
+    });
+    var tools = ui.seg([{ value: 'brush', label: '🖌 Brush' }, { value: 'eraser', label: '🧽 Eraser' }, { value: 'fill', label: '🪣 Fill' }, { value: 'picker', label: '💧 Pick' }], ed.tool, function (v) { ed.tool = v; ui.render(); });
+    var sizes = ui.seg([{ value: 1, label: '1px' }, { value: 2, label: '2px' }, { value: 3, label: '3px' }], ed.size, function (v) { ed.size = Number(v); ui.render(); });
+    var pal = h('div', { style: 'display:flex;flex-wrap:wrap;gap:4px' });
+    PALETTE.forEach(function (c) {
+      pal.appendChild(h('button', { title: c, style: 'width:22px;height:22px;border-radius:6px;cursor:pointer;background:' + c + ';border:2px solid ' + (c === ed.color ? '#fff' : 'rgba(255,255,255,.15)'), onclick: function () { ed.color = c; if (ed.tool === 'eraser' || ed.tool === 'picker') ed.tool = 'brush'; ui.render(); } }));
+    });
+    pal.appendChild(h('input', { type: 'color', value: ed.color, style: 'width:34px;height:24px;border:1px solid var(--line);border-radius:6px;background:none;padding:1px', oninput: function (e) { ed.color = e.target.value; } }));
+
+    var left = h('div', { style: 'display:grid;gap:8px;justify-items:start' }, [view]);
+    var right = h('div', { style: 'display:grid;gap:10px;align-content:start;min-width:220px;flex:1' }, [
+      tools, sizes, pal,
+      h('div', { class: 'row' }, [h('div', { class: 'lb', html: 'Mirror<small>Paint both sides at once</small>' }), h('button', { class: 'sw' + (ed.mirror ? ' on' : ''), onclick: function () { ed.mirror = !ed.mirror; ui.render(); } })]),
+      h('div', { class: 'btns' }, [
+        h('button', { class: 'btn', text: '↶ Undo', onclick: function () { var u = ed.undo.pop(); if (!u) return; canvasFor(u.part).getContext('2d').putImageData(u.data, 0, 0); editing.painted[u.part] = true; livePreview(); ui.render(); } }),
+        h('button', { class: 'btn', text: 'Back to skin', title: 'Undo all painting on this part', onclick: function () { pushUndo(); g.clearRect(0, 0, r[0], r[1]); g.drawImage(baseFor(part), 0, 0); delete editing.painted[part]; livePreview(); ui.render(); } }),
+        h('button', { class: 'btn bad', text: 'Clear part', title: 'Make this part see-through', onclick: function () { pushUndo(); g.clearRect(0, 0, r[0], r[1]); editing.painted[part] = true; livePreview(); ui.render(); } })
+      ]),
+      h('div', { class: 'hint', text: 'Your painting shows on your character right away. Parts you haven’t painted keep their normal look.' })
+    ]);
+    box.appendChild(h('div', { class: 'sect' }, [h('h4', { text: 'Paint' }), partBtns, h('div', { style: 'display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start' }, [left, right])]));
+  }
+
+  function mixTab(box, ui) {
+    var h = ui.h, skins = M.skins.list();
+    function sel(value, onPick) {
+      return h('select', { class: 'inp', onchange: function (e) { onPick(e.target.value); } }, skins.map(function (id) { return h('option', { value: id, selected: id === value, text: M.skins.name(id) }); }));
+    }
+    var rows = [h('h4', { text: 'Mix parts from different skins' }),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'Set every part to' }), sel('', function (v) { PARTS.forEach(function (p) { editing.parts[p] = v; }); O().skins.equip(partsMap(editing), false); canvases = {}; ui.render(); })])];
+    PARTS.forEach(function (p) {
+      rows.push(h('div', { class: 'row' }, [h('div', { class: 'lb', text: PART_NAMES[p] }), sel(editing.parts[p] || '', function (v) {
+        editing.parts[p] = v; O().skins.equip(partsMap(editing), false);
+        if (!editing.painted[p]) delete canvases[p];
+        ui.render();
+      })]));
+    });
+    rows.push(h('div', { class: 'hint', text: 'Tip: pick the parts first, then paint on top of them.' }));
+    box.appendChild(h('div', { class: 'sect' }, rows));
+  }
+
+  function extrasTab(box, ui) {
+    var h = ui.h;
+    function pick(opts, value, onPick) { return h('select', { class: 'inp', onchange: function (e) { onPick(e.target.value); } }, opts.map(function (o) { return h('option', { value: o[0], selected: o[0] === value, text: o[1] }); })); }
+    function color(value, onPick) { return h('input', { type: 'color', value: value, style: 'width:40px;height:26px;border:1px solid var(--line);border-radius:6px;background:none;padding:1px', oninput: function (e) { onPick(e.target.value); } }); }
+    function apply() { Object.keys(COSMETIC).forEach(function (k) { COSMETIC[k](editing[k] || null); }); }
+    var hat = editing.hat || { type: '', color: '#ffd166' }, face = editing.face || { item: '', color: '#111111' };
+    box.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Extras' }),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'Hat' }), pick(HAT_OPTS, hat.type, function (v) { editing.hat = v ? { type: v, color: hat.color } : null; apply(); ui.render(); }), color(hat.color, function (c) { if (editing.hat) { editing.hat.color = c; apply(); } else hat.color = c; })]),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'Face' }), pick(FACE_OPTS, face.item, function (v) { editing.face = v ? { item: v, color: face.color } : null; apply(); ui.render(); }), color(face.color, function (c) { if (editing.face) { editing.face.color = c; apply(); } else face.color = c; })]),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'Cape' }), h('button', { class: 'sw' + (editing.cape ? ' on' : ''), onclick: function () { editing.cape = editing.cape ? null : { color: '#dc2626' }; apply(); ui.render(); } }), editing.cape ? color(editing.cape.color, function (c) { editing.cape.color = c; apply(); }) : null]),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'Glowing outline' }), h('button', { class: 'sw' + (editing.outline ? ' on' : ''), onclick: function () { editing.outline = editing.outline ? null : { color: '#22d3ee' }; apply(); ui.render(); } }), editing.outline ? color(editing.outline.color, function (c) { editing.outline.color = c; apply(); }) : null])
+    ]));
+  }
+
+  if (M.client && M.client.addExtra) M.client.addExtra('Skins', panel);
 })();
 
 })();
@@ -5774,8 +6633,8 @@
       }
     }
     var top = route[route.length - 1];
-    route.goal = { x: top.x + top.w / 2, y: top.y - 60 };
-    return { pieces: pieces, route: route, gems: gems, goal: route.goal, height: -top.y, checkEvery: cfg.checkEvery };
+    var checkpoints = route.filter(function (r) { return r.i && cfg.checkEvery && r.i % cfg.checkEvery === 0; }).map(function (r) { return { x: r.x, y: r.y, w: r.w }; });
+    return { pieces: pieces, gems: gems, goal: { x: top.x + top.w / 2, y: top.y - 60 }, checkpoints: checkpoints };
   }
 
   var MAPS = {
@@ -5792,14 +6651,38 @@
       desc: 'Pixel-tight jumps, near-max heights and spike traps. Only for the best.',
       cfg: { seed: 4421, steps: 80, rise: [92, 118], width: [40, 240], gapFactor: [0.68, 0.88], spikeChance: 0.6, midSpikes: true, thruChance: 0.15, wander: 900, gemEvery: 10, checkEvery: 20 } }
   };
-  Object.keys(MAPS).forEach(function (id) { MAPS[id].data = generate(MAPS[id].cfg); });
+  Object.keys(MAPS).forEach(function (id) {
+    var m = MAPS[id], d = generate(m.cfg);
+    m.id = id; m.pieces = d.pieces; m.gems = d.gems; m.goal = d.goal; m.checkpoints = d.checkpoints;
+  });
+
+  // --- map helpers ------------------------------------------------------------------
+  function bounds(def) {
+    var b = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+    function add(x, y) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); }
+    (def.pieces || []).forEach(function (p) { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); });
+    if (def.goal) add(def.goal.x, def.goal.y - 100);
+    (def.gems || []).forEach(function (g) { add(g.x, g.y); });
+    return b;
+  }
+  function lib() { var d = M._store.data; d.mapLib = d.mapLib || {}; return d.mapLib; }
+  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
+  /** Clean copy of a map for saving/sharing (only the fields a map needs). */
+  function clean(def) {
+    var r = function (n) { return Math.round(n); };
+    return {
+      v: 1, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
+      pieces: (def.pieces || []).map(function (p) { return { t: p.t, x: r(p.x), y: r(p.y), w: r(p.w), h: r(p.h) }; }),
+      goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
+      gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
+      checkpoints: (def.checkpoints || []).map(function (c) { return { x: r(c.x), y: r(c.y), w: r(c.w || 64) }; })
+    };
+  }
 
   // --- runtime ------------------------------------------------------------------------
   var active = null, hudEl = null;
   var CLEAR = ['solid', 'solid2', 'solid3', 'solidmove', 'groundpoundsolid', 'jumpthrough', 'spike', 'spike2', 'rocket', 'rocketlauncher', 'coin', 'jumpboost', 'portal', 'gravityzone',
     'buttontrigger', 'triggerarea', 'noentry', 'cameratrigger', 'movearea', 'decor', 'decor2', 'layoutnumber', 'layoutsubtitle', 'bgparticles'];
-
-  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
 
   function clearLevel(p) {
     var o = O(), keep = o.playerParts();
@@ -5811,85 +6694,96 @@
       else if (tex !== 'collider') inst.visible = false;
     });
   }
+  /**
+   * Clears the host level, enlarges it to fit `def`, spawns its pieces.
+   * Returns the origin (where map coordinate 0,0 is in the level). Used by the player and the editor.
+   */
+  function stage(def, fixed) {
+    var o = O(), p = o.player(), rt = o.rt();
+    if (!p || !rt || o.layoutName() !== HOST) return null;
+    var L = rt.running_layout;
+    if (!M.maps._saved) M.maps._saved = { w: L.width, h: L.height };
+    var b = bounds(def), origin;
+    if (fixed) { L.width = fixed.w; L.height = fixed.h; origin = { x: fixed.ox, y: fixed.oy }; }
+    else {
+      L.width = Math.max(M.maps._saved.w, Math.round(b.maxX - b.minX + 3600));
+      L.height = Math.round(b.maxY - b.minY + 2600);
+      origin = { x: Math.round(-b.minX + 1800), y: Math.round(-b.minY + 1000) };
+    }
+    L.unbounded_scrolling = true;
+    clearLevel(p);
+    var made = [];
+    (def.pieces || []).forEach(function (pc) {
+      var inst = o.spawn(pc.t, origin.x + pc.x, origin.y + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.t === 'spike' ? 32 : pc.h, 0);
+      if (inst) made.push(inst);
+    });
+    return { origin: origin, made: made, bounds: b };
+  }
+  function restoreLayout() {
+    var rt = O().rt(), s = M.maps._saved;
+    if (s && rt && rt.running_layout && rt.running_layout.name === HOST) { rt.running_layout.width = s.w; rt.running_layout.height = s.h; M.maps._saved = null; }
+  }
 
   function build() {
     if (!active) return;
     var o = O(), p = o.player();
-    if (!p || o.layoutName() !== HOST) return;
-    // OvO kills you above the top edge of a level, so make the level tall enough
-    // and build the tower inside it, starting near the bottom.
-    var L = o.rt().running_layout, d = active.map.data;
-    if (!active.saved) active.saved = { w: L.width, h: L.height };
-    L.width = Math.max(active.saved.w, 2 * (active.map.cfg.wander + 1800));
-    L.height = Math.round(d.height + 2400);
-    active.origin = { x: Math.round(L.width / 2), y: Math.round(d.height + 800) };
-    var ox = active.origin.x, oy = active.origin.y;
-    clearLevel(p);
-    var spawned = 0;
-    active.map.data.pieces.forEach(function (pc) {
-      var inst = o.spawn(pc.t, ox + pc.x, oy + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.h, 0);
-      if (inst) spawned++;
-    });
-    L.unbounded_scrolling = true;
+    var st = stage(active.map);
+    if (!st) return;
+    active.origin = st.origin; active.bounds = st.bounds;
     var spot = active.checkpoint || { x: 0, y: 0 };
-    o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
-    var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
-    active.built = spawned;
+    o.setPos(p, st.origin.x + spot.x, st.origin.y + spot.y - p.height / 2 - 2);
+    var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; b.enabled = true; }
   }
 
-  function start(id) {
-    var o = O(), keepSaved = active && active.saved;
-    active = { id: id, map: MAPS[id], t0: performance.now(), checkpoint: null, saved: keepSaved || null, gems: MAPS[id].data.gems.map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null };
+  function play(def, opts) {
+    var o = O();
+    M.maps.editor && M.maps.editor.close && M.maps.editor.close(true);
+    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
     ensureHud();
-    if (o.layoutName() === HOST) { o.restart(); } else o.goTo(HOST);
-    M.notify(active.map.name, 'Climb to the top!', 'info');
+    if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
+    M.notify(def.name, def.goal ? 'Reach the 🏆!' : 'No goal set: just explore', 'info');
   }
-  function stop() {
-    var rt = O().rt();
-    if (active && active.saved && rt && rt.running_layout && rt.running_layout.name === HOST) { rt.running_layout.width = active.saved.w; rt.running_layout.height = active.saved.h; }
+  function stop(restart) {
+    if (active) restoreLayout();
+    var wasTest = active && active.test;
     active = null; if (hudEl) hudEl.style.display = 'none';
+    if (restart) O().restart();
+    return wasTest;
   }
 
-  var pendingRestore = null;
   M.on('levelStart', function (name) {
-    if (!active) {
-      if (pendingRestore && name === HOST) { var L0 = O().rt().running_layout; L0.width = pendingRestore.w; L0.height = pendingRestore.h; pendingRestore = null; }
-      return;
-    }
-    if (name !== HOST) { pendingRestore = active.saved || null; stop(); return; }
+    if (!active) return;
+    if (name !== HOST) { stop(false); return; }
     setTimeout(build, 60);
   });
 
-  // progress, checkpoints, gems, win, void rescue
   function tickMap() {
     if (!active || !active.origin || O().layoutName() !== HOST) return;
     var o = O(), p = o.player(); if (!p) return;
     var ox = active.origin.x, oy = active.origin.y, lx = p.x - ox, ly = p.y + p.height / 2 - oy;
-    var h = Math.max(0, -ly);
-    active.maxH = Math.max(active.maxH, h);
-    var data = active.map.data;
-    if (o.onFloor() && data.checkEvery) {
-      for (var i = 0; i < data.route.length; i++) {
-        var r = data.route[i];
-        if (r.i && r.i % data.checkEvery === 0 && Math.abs(ly - r.y) < 6 && lx > r.x - 4 && lx < r.x + r.w + 4) {
-          if (!active.checkpoint || active.checkpoint.i !== r.i) { active.checkpoint = { x: r.x + r.w / 2, y: r.y, i: r.i }; F().textAtPlayer('CHECKPOINT', { color: '#22d3ee', size: 18 }); F().sfx.blip(); }
+    active.maxH = Math.max(active.maxH, -ly);
+    var d = active.map;
+    if (o.onFloor()) {
+      (d.checkpoints || []).forEach(function (c, i) {
+        if (Math.abs(ly - c.y) < 8 && lx > c.x - 4 && lx < c.x + (c.w || 64) + 4 && (!active.checkpoint || active.checkpoint.i !== i)) {
+          active.checkpoint = { x: c.x + (c.w || 64) / 2, y: c.y, i: i };
+          F().textAtPlayer('CHECKPOINT', { color: '#22d3ee', size: 18 }); F().sfx.blip();
         }
-      }
+      });
     }
     active.gems.forEach(function (g) {
       if (!g.got && Math.abs(lx - g.x) < 40 && Math.abs(ly - p.height / 2 - g.y) < 50) { g.got = true; F().burst(ox + g.x, oy + g.y, { count: 22, colors: ['#b388ff', '#fff', '#22d3ee'], speed: 220, gravity: 0, life: 0.6 }); F().sfx.coin(); }
     });
-    if (!active.won && Math.abs(lx - data.goal.x) < 70 && Math.abs(ly - data.goal.y) < 90) {
+    if (d.goal && !active.won && Math.abs(lx - d.goal.x) < 70 && Math.abs(ly - d.goal.y) < 90) {
       active.won = true;
-      var t = (performance.now() - active.t0) / 1000, s = store(), prev = s.best[active.id];
-      if (!prev || t < prev) s.best[active.id] = t;
-      s.won[active.id] = true; M._save();
+      var t = (performance.now() - active.t0) / 1000, s = store(), key = active.id || ('custom:' + d.name), prev = s.best[key];
+      if (!active.test && (!prev || t < prev)) s.best[key] = t;
+      s.won[key] = true; M._save();
       F().sfx.win(); F().shake(6);
       for (var k = 0; k < 6; k++) (function (k) { setTimeout(function () { F().burst(innerWidth * (0.2 + Math.random() * 0.6), innerHeight * (0.2 + Math.random() * 0.3), { screen: true, count: 70, color: 'rainbow', speed: 330, gravity: 160, drag: 1.2, life: 1.3 }); }, k * 250); })(k);
-      M.notify(active.map.name, 'Reached the top in ' + t.toFixed(2) + 's' + (!prev || t < prev ? ' · NEW BEST' : ''), 'on');
+      M.notify(d.name, 'Finished in ' + t.toFixed(2) + 's' + (!active.test && (!prev || t < prev) ? ' · NEW BEST' : ''), 'on');
     }
-    // fell off the sides into the void: back to checkpoint or start
-    if (ly > 900) {
+    if (active.bounds && ly > active.bounds.maxY + 900) {
       var spot = active.checkpoint || { x: 0, y: 0 };
       o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
       var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
@@ -5908,59 +6802,86 @@
   }
   function renderHud() {
     if (!active || !hudEl) return;
-    var d = active.map.data, o = O(), p = o.player();
-    var h = p && active.origin ? Math.max(0, active.origin.y - (p.y + p.height / 2)) : 0;
-    var pct = Math.min(100, h / d.height * 100), best = store().best[active.id];
-    var t = active.won ? '<b style="color:#3ee08f">TOP!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
+    var d = active.map, o = O(), p = o.player();
+    var lx = p && active.origin ? p.x - active.origin.x : 0, ly = p && active.origin ? p.y + p.height / 2 - active.origin.y : 0;
+    var pct = 0;
+    if (d.goal) { var full = Math.hypot(d.goal.x, d.goal.y) || 1; pct = Math.max(0, Math.min(100, (1 - Math.hypot(d.goal.x - lx, d.goal.y - ly) / full) * 100)); }
+    var key = active.id || ('custom:' + d.name), best = store().best[key];
+    var t = active.won ? '<b style="color:#3ee08f">DONE!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
     var gems = active.gems.filter(function (g) { return g.got; }).length;
     hudEl.querySelector('.b').innerHTML =
-      '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + active.map.color + '">' + active.map.name + '</b><span class="dim">' + active.map.diff + '</span></div>' +
+      '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + (d.color || '#22d3ee') + '">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
       '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
-      '<span class="mono">' + Math.round(h / 10) + 'm</span> <span class="dim">/ ' + Math.round(d.height / 10) + 'm · best height ' + Math.round(active.maxH / 10) + 'm</span><br>' +
-      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + ' · 💎 ' + gems + '/' + active.gems.length + (active.checkpoint ? ' · ⚑ ' + active.checkpoint.i : '') + '</span>';
+      '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
+      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
+      (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
-  function hookMap() {
-    O().onAfterTick(tickMap);
-    O().onDraw(function (g, info) {
-      if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
-      var o = O(), L = info.player.layer, ox = active.origin.x, oy = active.origin.y, d = active.map.data, t = performance.now() / 1000;
-      // goal
-      var gs = o.toScreen(L, ox + d.goal.x, oy + d.goal.y);
+  /** Draw a map's markers (goal, checkpoints, gems). Shared with the editor. */
+  function drawMarkers(g, L, origin, d, state) {
+    var o = O(), t = performance.now() / 1000;
+    if (d.goal) {
+      var gs = o.toScreen(L, origin.x + d.goal.x, origin.y + d.goal.y);
       if (gs) {
         var gr = g.createRadialGradient(gs.x, gs.y, 4, gs.x, gs.y, 70);
         gr.addColorStop(0, 'rgba(255,215,90,.9)'); gr.addColorStop(1, 'rgba(255,215,90,0)');
         g.fillStyle = gr; g.beginPath(); g.arc(gs.x, gs.y, 70, 0, 6.283); g.fill();
-        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
+        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
       }
-      // checkpoints
-      if (d.checkEvery) d.route.forEach(function (r) {
-        if (!r.i || r.i % d.checkEvery) return;
-        var s = o.toScreen(L, ox + r.x + r.w / 2, oy + r.y); if (!s) return;
-        var on = active.checkpoint && active.checkpoint.i >= r.i;
-        g.strokeStyle = on ? '#22d3ee' : 'rgba(255,255,255,.6)'; g.lineWidth = 2;
-        g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
-        g.fillStyle = on ? '#22d3ee' : 'rgba(255,255,255,.6)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
-      });
-      // gems
-      active.gems.forEach(function (gm, i) {
-        if (gm.got) return;
-        var s = o.toScreen(L, ox + gm.x, oy + gm.y + Math.sin(t * 3 + i) * 5); if (!s) return;
-        g.save(); g.translate(s.x, s.y); g.rotate(Math.PI / 4);
-        g.fillStyle = '#b388ff'; g.shadowColor = '#b388ff'; g.shadowBlur = 14; g.fillRect(-8, -8, 16, 16);
-        g.restore();
-      });
-      renderHud();
-    }, 1);
+    }
+    (d.checkpoints || []).forEach(function (c, i) {
+      var s = o.toScreen(L, origin.x + c.x + (c.w || 64) / 2, origin.y + c.y); if (!s) return;
+      var on = state && state.checkpoint && state.checkpoint.i >= i;
+      g.strokeStyle = on ? '#22d3ee' : 'rgba(80,80,80,.8)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
+      g.fillStyle = on ? '#22d3ee' : 'rgba(120,120,120,.9)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
+    });
+    (state ? state.gems : (d.gems || [])).forEach(function (gm, i) {
+      if (gm.got) return;
+      var s = o.toScreen(L, origin.x + gm.x, origin.y + gm.y + Math.sin(t * 3 + i) * 5); if (!s) return;
+      g.save(); g.translate(s.x, s.y); g.rotate(Math.PI / 4);
+      g.fillStyle = '#b388ff'; g.shadowColor = '#b388ff'; g.shadowBlur = 14; g.fillRect(-8, -8, 16, 16);
+      g.restore();
+    });
   }
-  hookMap();
+
+  O().onAfterTick(tickMap);
+  O().onDraw(function (g, info) {
+    if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
+    drawMarkers(g, info.player.layer, active.origin, active.map, active);
+    renderHud();
+  }, 1);
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Escape' && active && active.test && !(M.client && document.querySelector('#ovo-client-host') && document.querySelector('#ovo-client-host').shadowRoot.querySelector('.root.open'))) {
+      var def = active.map; stop(false); M.maps.editor.open(def);
+    }
+  }, true);
+
+  // --- public API (used by the Maps page and the editor) ----------------------------
+  M.maps = {
+    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds,
+    active: function () { return active; },
+    library: lib,
+    save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
+    remove: function (id) { delete lib()[id]; M._save(); },
+    best: function (key) { return store().best[key]; },
+    toCode: function (def) { return M.codec.encode('map', clean(def)); },
+    fromCode: function (code) {
+      var r = M.codec.decode(code);
+      if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
+      var d = clean(r.data || {});
+      if (!d.pieces.length) throw new Error('That map is empty.');
+      d.pieces = d.pieces.filter(function (p) { return ['solid', 'jumpthrough', 'spike'].indexOf(p.t) !== -1; }).slice(0, 2000);
+      return d;
+    }
+  };
 
   Object.keys(MAPS).forEach(function (id) {
     var m = MAPS[id];
     M.register({
       id: id, name: m.name, category: CAT, kind: 'action',
-      description: m.diff + ' · ' + Math.round(m.data.height / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
-      onRun: function () { start(id); }
+      description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
+      onRun: function () { play(m); }
     });
   });
 
@@ -5969,9 +6890,402 @@
     description: 'Stop the current map and reload the normal level.',
     onRun: function (ctx) {
       if (!active) return ctx.notify('No map running', 'error');
-      stop(); O().restart();
+      var d = active.map, test = stop(true);
+      if (test) setTimeout(function () { M.maps.editor.open(d); }, 50);
     }
   });
+})();
+
+})();
+
+// ----- mods/mapeditor.js -----
+;(function(){
+// OvO Client - Map editor: build your own maps inside OvO, test them, share them as a code
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var F = function () { return M.fx; };
+  var CAT = 'Maps';
+  var FIXED = { w: 24000, h: 20000, ox: 12000, oy: 14000 };
+  var TOOLS = [
+    ['move', '✋', 'Move / resize', '1'], ['platform', '▬', 'Platform', '2'], ['thin', '┄', 'Thin platform (jump up through it)', '3'], ['spike', '▲', 'Spike', '4'],
+    ['checkpoint', '⚑', 'Checkpoint (click a platform)', '5'], ['gem', '💎', 'Gem', '6'], ['start', '🟢', 'Move the start here', '7'], ['goal', '🏆', 'Goal', '8'], ['erase', '🧽', 'Erase', '9']
+  ];
+
+  var ed = null; // editor state while open
+  function snap(v) { var g = ed.grid; return Math.round(v / g) * g; }
+  function snapDown(v) { var g = ed.grid; return Math.floor(v / g) * g; }
+
+  // ---------------------------------------------------------------------------
+  // Open / close
+  // ---------------------------------------------------------------------------
+  function open(def) {
+    if (M.maps.active()) M.maps.stop(false);
+    var d = def ? JSON.parse(JSON.stringify(def)) : { name: 'My map', pieces: [{ t: 'solid', x: -160, y: 0, w: 320, h: 12 }], goal: { x: 0, y: -260 }, gems: [], checkpoints: [] };
+    d.pieces = d.pieces || []; d.gems = d.gems || []; d.checkpoints = d.checkpoints || [];
+    if (ed) { ed.def = d; } else ed = { def: d, tool: 'platform', grid: 16, zoom: 1, cam: null, undo: [], drag: null, sel: null, staged: null, offs: [] };
+    if (def && def.id && String(def.id).indexOf('u') === 0) ed.def.id = def.id;
+    var o = O();
+    if (o.layoutName() === M.maps.HOST) o.restart(); else o.goTo(M.maps.HOST);
+    ensureUi();
+    M.client && M.client.close();
+    M.notify('Map editor', 'Right-drag or WASD to move around, wheel to zoom', 'info');
+  }
+  function close(keepState) {
+    if (!ed) return;
+    ed.offs.forEach(function (f) { f(); }); ed.offs = [];
+    if (ui) { ui.remove(); ui = null; surface.remove(); surface = null; }
+    var rt = O().rt(), L = rt && rt.running_layout;
+    if (L) { O().unset(L, 'scale'); if (L.scale !== 1) L.scale = 1; }
+    var b = O().platform(); if (b) b.enabled = true;
+    M.maps.restoreLayout();
+    var last = ed.def;
+    ed = null;
+    M.maps._lastEdit = last;
+    if (!keepState) O().restart();
+  }
+
+  function stageEditor() {
+    if (!ed) return;
+    var st = M.maps.stage(ed.def, FIXED);
+    if (!st) return;
+    ed.staged = st;
+    var p = O().player();
+    if (!ed.cam) ed.cam = { x: FIXED.ox, y: FIXED.oy - 180 };
+    O().setPos(p, FIXED.ox, FIXED.oy - p.height / 2 - 2);
+    hookEditor();
+  }
+  function rebuild() { if (ed) { ed.staged = M.maps.stage(ed.def, FIXED); var p = O().player(); if (p) O().setPos(p, FIXED.ox, FIXED.oy - p.height / 2 - 2); } }
+  function change(fn) { ed.undo.push(JSON.stringify(ed.def)); if (ed.undo.length > 80) ed.undo.shift(); fn(); rebuild(); updateUi(); }
+
+  M.on('levelStart', function (name) {
+    if (!ed) return;
+    if (name !== M.maps.HOST) { close(true); return; }
+    setTimeout(stageEditor, 60);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Engine hooks while editing: freeze the player, own the camera, block game keys
+  // ---------------------------------------------------------------------------
+  var MOVE_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'];
+  function hookEditor() {
+    if (ed.offs.length) return;
+    ed.offs.push(O().onBeforeTick(function () {
+      var b = O().platform(); if (b) { b.enabled = false; b.dx = 0; b.dy = 0; }
+    }));
+    ed.offs.push(O().onBeforeDraw(function (rt) {
+      var L = rt.running_layout; if (!L || !ed || !ed.cam) return;
+      O().override(L, 'scale', ed.zoom);
+      L.scrollX = ed.cam.x; L.scrollY = ed.cam.y;
+    }));
+    ed.offs.push(O().blockKeys(function (e) { return MOVE_KEYS.indexOf(e.code) !== -1 && !isTyping(e); }));
+    var onTick = M.on('tick', function (dt) {
+      if (!ed || !ed.cam) return;
+      var k = O().keys, s = 900 * dt / ed.zoom * (k.ShiftLeft || k.ShiftRight ? 2.5 : 1);
+      if (k.KeyA || k.ArrowLeft) ed.cam.x -= s; if (k.KeyD || k.ArrowRight) ed.cam.x += s;
+      if (k.KeyW || k.ArrowUp) ed.cam.y -= s; if (k.KeyS || k.ArrowDown) ed.cam.y += s;
+    });
+    ed.offs.push(onTick);
+    ed.offs.push(O().onDraw(drawEditor, 40));
+  }
+  function isTyping(e) { var t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'); }
+
+  // ---------------------------------------------------------------------------
+  // Mouse → map coordinates and hit testing
+  // ---------------------------------------------------------------------------
+  function toMap(cx, cy) {
+    var p = O().player(); if (!p) return null;
+    var w = O().toLayer(p.layer, cx, cy); if (!w) return null;
+    return { x: w.x - FIXED.ox, y: w.y - FIXED.oy };
+  }
+  function hit(m) {
+    var d = ed.def;
+    if (d.goal && Math.abs(m.x - d.goal.x) < 40 && Math.abs(m.y - d.goal.y) < 50) return { kind: 'goal' };
+    for (var g = d.gems.length - 1; g >= 0; g--) if (Math.abs(m.x - d.gems[g].x) < 16 && Math.abs(m.y - d.gems[g].y) < 16) return { kind: 'gem', i: g };
+    for (var c = d.checkpoints.length - 1; c >= 0; c--) { var cp = d.checkpoints[c], cx = cp.x + (cp.w || 64) / 2; if (Math.abs(m.x - cx) < 18 && m.y > cp.y - 46 && m.y < cp.y + 4) return { kind: 'checkpoint', i: c }; }
+    for (var i = d.pieces.length - 1; i >= 0; i--) {
+      var pc = d.pieces[i];
+      if (pc.t === 'spike') { if (Math.abs(m.x - pc.x) < 17 && Math.abs(m.y - pc.y) < 17) return { kind: 'piece', i: i }; }
+      else if (m.x >= pc.x - 2 && m.x <= pc.x + pc.w + 2 && m.y >= pc.y - 8 && m.y <= pc.y + pc.h + 8) return { kind: 'piece', i: i, edge: m.x > pc.x + pc.w - 10 };
+    }
+    return null;
+  }
+  function platformAt(m, below) {
+    var best = null;
+    ed.def.pieces.forEach(function (pc) {
+      if (pc.t === 'spike') return;
+      if (m.x < pc.x - 4 || m.x > pc.x + pc.w + 4) return;
+      var dy = pc.y - m.y;
+      if (dy >= -10 && dy <= (below || 60) && (!best || dy < best.dy)) best = { pc: pc, dy: dy };
+    });
+    return best && best.pc;
+  }
+
+  function onDown(e) {
+    if (!ed || !ed.staged) return;
+    e.preventDefault(); e.stopPropagation();
+    var m = toMap(e.clientX, e.clientY); if (!m) return;
+    surface.setPointerCapture(e.pointerId);
+    if (e.button === 1 || e.button === 2) { ed.drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: ed.cam.x, cy: ed.cam.y }; return; }
+    var t = ed.tool, d = ed.def;
+    if (t === 'platform' || t === 'thin') { ed.drag = { draw: true, a: { x: snapDown(m.x), y: snap(m.y) }, b: m }; return; }
+    if (t === 'move') {
+      var h = hit(m); ed.sel = h;
+      if (h) ed.drag = { move: true, h: h, start: m, before: JSON.stringify(d), orig: JSON.parse(JSON.stringify(h.kind === 'goal' ? d.goal : h.kind === 'gem' ? d.gems[h.i] : h.kind === 'checkpoint' ? d.checkpoints[h.i] : d.pieces[h.i])) };
+      updateUi(); return;
+    }
+    if (t === 'erase') {
+      var he = hit(m); if (!he) return;
+      change(function () {
+        if (he.kind === 'goal') d.goal = null; else if (he.kind === 'gem') d.gems.splice(he.i, 1);
+        else if (he.kind === 'checkpoint') d.checkpoints.splice(he.i, 1); else d.pieces.splice(he.i, 1);
+      });
+      return;
+    }
+    if (t === 'spike') {
+      var pl = platformAt(m, 60), sx = snapDown(m.x) + ed.grid / 2;
+      change(function () { d.pieces.push({ t: 'spike', x: Math.round(sx), y: pl ? pl.y - 16 : snap(m.y) - 16, w: 32, h: 32 }); });
+      return;
+    }
+    if (t === 'checkpoint') {
+      var pc = platformAt(m, 80);
+      change(function () { d.checkpoints.push(pc ? { x: pc.x, y: pc.y, w: pc.w } : { x: snap(m.x) - 32, y: snap(m.y), w: 64 }); });
+      return;
+    }
+    if (t === 'gem') { change(function () { d.gems.push({ x: snap(m.x), y: snap(m.y) }); }); return; }
+    if (t === 'goal') { change(function () { d.goal = { x: snap(m.x), y: snap(m.y) }; }); return; }
+    if (t === 'start') {
+      var sxp = snap(m.x), syp = snap(m.y);
+      var pl2 = platformAt({ x: sxp, y: syp }, 80); if (pl2) syp = pl2.y;
+      change(function () {
+        d.pieces.forEach(function (p) { p.x -= sxp; p.y -= syp; });
+        d.gems.forEach(function (p) { p.x -= sxp; p.y -= syp; });
+        d.checkpoints.forEach(function (p) { p.x -= sxp; p.y -= syp; });
+        if (d.goal) { d.goal.x -= sxp; d.goal.y -= syp; }
+      });
+      ed.cam.x -= sxp; ed.cam.y -= syp;
+    }
+  }
+  function onMove(e) {
+    if (!ed) return;
+    var m = toMap(e.clientX, e.clientY); ed.hover = m;
+    var dr = ed.drag; if (!dr) return;
+    if (dr.pan) { ed.cam.x = dr.cx - (e.clientX - dr.sx) / ed.zoom; ed.cam.y = dr.cy - (e.clientY - dr.sy) / ed.zoom; return; }
+    if (!m) return;
+    if (dr.draw) { dr.b = m; return; }
+    if (dr.move) {
+      var d = ed.def, h = dr.h, dx = snap(m.x - dr.start.x), dy = snap(m.y - dr.start.y), o = dr.orig;
+      if (h.kind === 'goal') { d.goal.x = o.x + dx; d.goal.y = o.y + dy; }
+      else if (h.kind === 'gem') { d.gems[h.i].x = o.x + dx; d.gems[h.i].y = o.y + dy; }
+      else if (h.kind === 'checkpoint') { d.checkpoints[h.i].x = o.x + dx; d.checkpoints[h.i].y = o.y + dy; }
+      else {
+        var pc = d.pieces[h.i];
+        if (h.edge && pc.t !== 'spike') pc.w = Math.max(ed.grid, o.w + dx);
+        else { pc.x = o.x + dx; pc.y = o.y + dy; }
+      }
+      dr.moved = true;
+    }
+  }
+  function onUp() {
+    if (!ed || !ed.drag) return;
+    var dr = ed.drag; ed.drag = null;
+    if (dr.draw) {
+      var a = dr.a, b = dr.b, x1 = Math.min(a.x, snap(b.x)), x2 = Math.max(a.x + ed.grid, snap(b.x));
+      var thin = ed.tool === 'thin';
+      change(function () { ed.def.pieces.push({ t: thin ? 'jumpthrough' : 'solid', x: x1, y: a.y, w: Math.max(ed.grid, x2 - x1), h: thin ? 8 : 12 }); });
+    } else if (dr.move && dr.moved) {
+      ed.undo.push(dr.before); rebuild(); updateUi();
+    }
+  }
+  function onWheel(e) {
+    if (!ed || !ed.cam) return;
+    e.preventDefault(); e.stopPropagation();
+    var before = toMap(e.clientX, e.clientY);
+    ed.zoom = Math.max(0.2, Math.min(2.5, ed.zoom * (e.deltaY > 0 ? 0.88 : 1.14)));
+    var rt = O().rt(); if (rt && rt.running_layout) rt.running_layout.scale = ed.zoom;
+    var after = toMap(e.clientX, e.clientY);
+    if (before && after) { ed.cam.x += before.x - after.x; ed.cam.y += before.y - after.y; }
+    updateUi();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Drawing (grid, start, markers, previews, selection)
+  // ---------------------------------------------------------------------------
+  function drawEditor(g, info) {
+    if (!ed || !ed.staged || !info.player) return;
+    var o = O(), L = info.player.layer, ox = FIXED.ox, oy = FIXED.oy;
+    var tl = o.toLayer(L, 0, 0), br = o.toLayer(L, info.width, info.height);
+    if (tl && br) {
+      var step = ed.grid; while (step * ed.zoom < 12) step *= 2;
+      g.strokeStyle = 'rgba(80,90,120,.18)'; g.lineWidth = 1;
+      for (var x = Math.floor((tl.x - ox) / step) * step; x <= br.x - ox; x += step) { var s = o.toScreen(L, ox + x, 0); g.beginPath(); g.moveTo(s.x, 0); g.lineTo(s.x, info.height); g.stroke(); }
+      for (var y = Math.floor((tl.y - oy) / step) * step; y <= br.y - oy; y += step) { var s2 = o.toScreen(L, 0, oy + y); g.beginPath(); g.moveTo(0, s2.y); g.lineTo(info.width, s2.y); g.stroke(); }
+    }
+    // start marker
+    var st = o.toScreen(L, ox, oy);
+    if (st) { g.fillStyle = '#3ee08f'; g.font = '800 12px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText('START', st.x, st.y - 76); g.strokeStyle = '#3ee08f'; g.lineWidth = 2; g.setLineDash([4, 4]); g.strokeRect(st.x - 16 * ed.zoom, st.y - 64 * ed.zoom, 32 * ed.zoom, 64 * ed.zoom); g.setLineDash([]); }
+    M.maps.drawMarkers(g, L, { x: ox, y: oy }, ed.def, null);
+    // thin platforms are hard to see: outline them
+    ed.def.pieces.forEach(function (pc, i) {
+      var sel = ed.sel && ed.sel.kind === 'piece' && ed.sel.i === i;
+      if (pc.t !== 'jumpthrough' && !sel) return;
+      var a = pc.t === 'spike' ? o.toScreen(L, ox + pc.x - 16, oy + pc.y - 16) : o.toScreen(L, ox + pc.x, oy + pc.y);
+      var b = pc.t === 'spike' ? o.toScreen(L, ox + pc.x + 16, oy + pc.y + 16) : o.toScreen(L, ox + pc.x + pc.w, oy + pc.y + pc.h);
+      if (!a || !b) return;
+      g.strokeStyle = sel ? '#ffd166' : 'rgba(34,211,238,.7)'; g.lineWidth = sel ? 2.5 : 1.5; g.setLineDash(sel ? [] : [5, 4]);
+      g.strokeRect(a.x - 2, a.y - 2, b.x - a.x + 4, b.y - a.y + 4); g.setLineDash([]);
+    });
+    // drawing preview
+    var dr = ed.drag;
+    if (dr && dr.draw) {
+      var x1 = Math.min(dr.a.x, snap(dr.b.x)), x2 = Math.max(dr.a.x + ed.grid, snap(dr.b.x));
+      var p1 = o.toScreen(L, ox + x1, oy + dr.a.y), p2 = o.toScreen(L, ox + x2, oy + dr.a.y + (ed.tool === 'thin' ? 8 : 12));
+      if (p1 && p2) { g.fillStyle = 'rgba(124,92,255,.5)'; g.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y); g.fillStyle = '#fff'; g.font = '700 11px system-ui'; g.textAlign = 'left'; g.fillText(Math.round(x2 - x1) + 'px', p2.x + 6, p2.y); }
+    }
+    // hover ghost
+    if (!dr && ed.hover && (ed.tool === 'spike' || ed.tool === 'gem' || ed.tool === 'goal')) {
+      var hp = o.toScreen(L, ox + (ed.tool === 'spike' ? snapDown(ed.hover.x) + ed.grid / 2 : snap(ed.hover.x)), oy + snap(ed.hover.y));
+      if (hp) { g.globalAlpha = 0.5; g.fillStyle = '#fff'; g.beginPath(); g.arc(hp.x, hp.y, 6, 0, 6.283); g.fill(); g.globalAlpha = 1; }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toolbar UI
+  // ---------------------------------------------------------------------------
+  var ui = null, surface = null;
+  function btn(label, title, onclick, extra) {
+    var b = document.createElement('button');
+    b.textContent = label; b.title = title || '';
+    b.style.cssText = 'border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#eef0fb;border-radius:8px;padding:6px 9px;font:600 12px system-ui,sans-serif;cursor:pointer;white-space:nowrap;' + (extra || '');
+    b.addEventListener('click', function (e) { e.stopPropagation(); onclick(); });
+    return b;
+  }
+  function ensureUi() {
+    if (ui) return updateUi();
+    surface = document.createElement('div');
+    surface.setAttribute('data-ovo-ui', '');
+    surface.style.cssText = 'position:fixed;inset:0;z-index:2147483550;cursor:crosshair;touch-action:none';
+    surface.addEventListener('pointerdown', onDown);
+    surface.addEventListener('pointermove', onMove);
+    surface.addEventListener('pointerup', onUp);
+    surface.addEventListener('wheel', onWheel, { passive: false });
+    surface.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['mousedown', 'mouseup', 'click'].forEach(function (t) { surface.addEventListener(t, function (e) { e.stopPropagation(); }); });
+    document.body.appendChild(surface);
+
+    ui = document.createElement('div');
+    ui.setAttribute('data-ovo-ui', '');
+    ui.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483620;display:flex;flex-direction:column;gap:6px;align-items:center;font:13px system-ui,sans-serif;color:#eef0fb;max-width:96vw';
+    ['mousedown', 'mouseup', 'click', 'pointerdown', 'wheel', 'keydown', 'keyup'].forEach(function (t) { ui.addEventListener(t, function (e) { e.stopPropagation(); }); });
+    document.body.appendChild(ui);
+    updateUi();
+  }
+  function updateUi() {
+    if (!ui || !ed) return;
+    ui.textContent = '';
+    var bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;background:rgba(13,15,24,.92);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:8px 10px;box-shadow:0 10px 30px rgba(0,0,0,.5)';
+    var name = document.createElement('input');
+    name.value = ed.def.name; name.placeholder = 'Map name';
+    name.style.cssText = 'width:130px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:6px 8px;font:600 12px system-ui';
+    name.addEventListener('input', function () { ed.def.name = name.value.slice(0, 40); });
+    bar.appendChild(name);
+    TOOLS.forEach(function (t) {
+      var on = ed.tool === t[0];
+      bar.appendChild(btn(t[1], t[2] + ' (' + t[3] + ')', function () { ed.tool = t[0]; updateUi(); }, on ? 'background:linear-gradient(90deg,#7c5cff,#22d3ee);border-color:transparent' : ''));
+    });
+    var grid = document.createElement('select');
+    grid.style.cssText = 'background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:5px;font:600 12px system-ui';
+    [8, 16, 32, 64].forEach(function (g) { var o = document.createElement('option'); o.value = g; o.textContent = 'Grid ' + g; if (g === ed.grid) o.selected = true; grid.appendChild(o); });
+    grid.addEventListener('change', function () { ed.grid = Number(grid.value); });
+    bar.appendChild(grid);
+    bar.appendChild(btn('↶', 'Undo (Ctrl+Z)', undo));
+    bar.appendChild(btn('▶ Test', 'Play your map (Esc comes back here)', test, 'background:#16a34a;border-color:transparent'));
+    bar.appendChild(btn('💾 Save', 'Save to My maps', save));
+    bar.appendChild(btn('📋 Code', 'Copy a share code', copyCode));
+    bar.appendChild(btn('🗑', 'Delete everything', function () { if (window.confirm('Clear the whole map?')) change(function () { ed.def.pieces = []; ed.def.gems = []; ed.def.checkpoints = []; ed.def.goal = null; }); }));
+    bar.appendChild(btn('✕ Exit', 'Leave the editor', function () { close(false); }));
+    ui.appendChild(bar);
+    var tip = document.createElement('div');
+    tip.style.cssText = 'background:rgba(13,15,24,.8);border-radius:9px;padding:4px 10px;font-size:11.5px;color:#9aa3bd';
+    var help = { move: 'Drag things to move them · drag a platform’s right end to resize', platform: 'Click and drag to draw a platform', thin: 'Click and drag to draw a thin platform you can jump up through', spike: 'Click on a platform to put a spike on it', checkpoint: 'Click a platform to make it a checkpoint', gem: 'Click to place a gem', start: 'Click where the player should start', goal: 'Click to place the finish trophy', erase: 'Click anything to delete it' };
+    tip.textContent = help[ed.tool] + ' · Right-drag / WASD: move · Wheel: zoom (' + Math.round(ed.zoom * 100) + '%) · ' + ed.def.pieces.length + ' pieces';
+    ui.appendChild(tip);
+  }
+  function undo() { if (!ed || !ed.undo.length) return; ed.def = JSON.parse(ed.undo.pop()); ed.sel = null; rebuild(); updateUi(); }
+  function save() {
+    if (!ed.def.goal) M.notify('Map editor', 'Tip: add a 🏆 goal so the map can be finished', 'info');
+    var saved = M.maps.save(ed.def); ed.def.id = saved.id;
+    M.notify('Map saved', saved.name + ' · find it in Maps → My maps', 'on');
+  }
+  function copyCode() {
+    var c = M.maps.toCode(ed.def);
+    try { navigator.clipboard.writeText(c); M.notify('Map code copied', c.length + ' characters', 'info'); } catch (e) { window.prompt('Copy this code:', c); }
+  }
+  function test() {
+    var d = M.maps.clean(ed.def); d.id = ed.def.id;
+    if (!d.pieces.length) return M.notify('Map editor', 'Add a platform first', 'error');
+    M.maps._lastEdit = ed.def;
+    M.maps.play(d, { test: true });
+  }
+
+  window.addEventListener('keydown', function (e) {
+    if (!ed || isTyping(e)) return;
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); return; }
+    var t = TOOLS.filter(function (x) { return 'Digit' + x[3] === e.code; })[0];
+    if (t && !e.shiftKey && !e.ctrlKey) { ed.tool = t[0]; updateUi(); e.stopPropagation(); return; }
+    if ((e.code === 'Delete' || e.code === 'Backspace') && ed.sel) {
+      var h = ed.sel; ed.sel = null;
+      change(function () { var d = ed.def; if (h.kind === 'goal') d.goal = null; else if (h.kind === 'gem') d.gems.splice(h.i, 1); else if (h.kind === 'checkpoint') d.checkpoints.splice(h.i, 1); else d.pieces.splice(h.i, 1); });
+    }
+  }, true);
+
+  M.maps.editor = { open: open, close: close, isOpen: function () { return !!ed; } };
+
+  M.register({
+    id: 'map-editor', name: 'Map Editor', category: CAT, kind: 'action',
+    description: 'Build your own map: draw platforms, add spikes, checkpoints, gems, a start and a goal. Test it, save it, share it as a code.',
+    onRun: function () { open(M.maps._lastEdit || null); }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Maps page panel: My maps, import, remix built-ins
+  // ---------------------------------------------------------------------------
+  function panel(box, ui2) {
+    var h = ui2.h;
+    var rows = h('div', { class: 'col' });
+    var L = M.maps.library(), ids = Object.keys(L);
+    if (!ids.length) rows.appendChild(h('div', { class: 'hint', text: 'No maps yet. Make one with the editor, or paste a map code below.' }));
+    ids.forEach(function (id) {
+      var d = L[id], best = M.maps.best(id);
+      rows.appendChild(h('div', { class: 'listrow' }, [
+        h('div', { class: 'grow' }, [h('b', { text: d.name }), h('small', { text: d.pieces.length + ' pieces' + (d.goal ? '' : ' · no goal') + (best ? ' · PB ' + best.toFixed(2) + 's' : '') })]),
+        h('button', { class: 'btn pri', text: '▶ Play', onclick: function () { M.client.close(); var c = JSON.parse(JSON.stringify(d)); c.id = id; M.maps.play(c); } }),
+        h('button', { class: 'btn', text: 'Edit', onclick: function () { var c = JSON.parse(JSON.stringify(d)); c.id = id; open(c); } }),
+        h('button', { class: 'btn', text: 'Copy code', onclick: function () { var c = M.maps.toCode(d); try { navigator.clipboard.writeText(c); M.notify('Map code copied', d.name, 'info'); } catch (e) { window.prompt('Copy this code:', c); } } }),
+        h('button', { class: 'btn bad', text: 'Delete', onclick: function () { if (window.confirm('Delete ' + d.name + '?')) { M.maps.remove(id); ui2.render(); } } })
+      ]));
+    });
+    var codeIn = h('input', { class: 'inp', style: 'flex:1;width:auto', placeholder: 'Paste a map code (OVOMAP-…)' });
+    var remix = h('div', { class: 'btns' });
+    Object.keys(M.maps.builtins).forEach(function (id) {
+      var b = M.maps.builtins[id];
+      remix.appendChild(h('button', { class: 'btn', text: 'Remix ' + b.name.replace('Only Up: ', ''), title: 'Open a copy of this map in the editor', onclick: function () { var c = M.maps.clean(b); c.name = b.name.replace('Only Up: ', '') + ' (remix)'; open(c); } }));
+    });
+    box.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'My maps' }),
+      rows,
+      h('div', { class: 'btns' }, [h('button', { class: 'btn pri', text: '+ New map', onclick: function () { open(null); } })]),
+      h('div', { class: 'row' }, [codeIn,
+        h('button', { class: 'btn', text: 'Import & play', onclick: function () {
+          try { var d = M.maps.fromCode(codeIn.value); var saved = M.maps.save(d); M.notify('Map imported', saved.name, 'on'); M.client.close(); M.maps.play(saved); } catch (e) { M.notify('Import failed', e.message, 'error'); }
+        } })]),
+      h('div', { class: 'hint', text: 'Remix a built-in tower in the editor:' }),
+      remix
+    ]));
+  }
+  if (M.client && M.client.addExtra) M.client.addExtra('Maps', panel);
 })();
 
 })();

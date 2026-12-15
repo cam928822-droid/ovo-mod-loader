@@ -9,7 +9,7 @@
 
   if (global.OvOMods) return; // already loaded on this page
 
-  var LOADER_VERSION = '0.2.0';
+  var LOADER_VERSION = '0.3.0';
   var STORE_KEY = 'ovoModLoader:v1';
 
   // ---------------------------------------------------------------------------
@@ -562,6 +562,26 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Share codes: OVOSKIN-xxxx / OVOMAP-xxxx (base64 of JSON, safe to paste anywhere)
+  // ---------------------------------------------------------------------------
+  var codec = {
+    encode: function (kind, data) {
+      var json = JSON.stringify(data);
+      var b64 = global.btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return 'OVO' + String(kind).toUpperCase() + '-' + b64;
+    },
+    /** Returns { kind: 'map'|'skin'|..., data } or throws a friendly error. */
+    decode: function (code) {
+      var m = /OVO([A-Z]+)-([A-Za-z0-9_\-]+)/.exec(String(code || '').replace(/\s+/g, ''));
+      if (!m) throw new Error('That is not an OvO Client code (they start with OVOMAP- or OVOSKIN-).');
+      var b64 = m[2].replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      try { return { kind: m[1].toLowerCase(), data: JSON.parse(decodeURIComponent(escape(global.atob(b64)))) }; }
+      catch (e) { throw new Error('That code is damaged or incomplete. Copy the whole thing.'); }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
   // Tick loop (onTick(ctx, dtSeconds) for enabled mods)
   // ---------------------------------------------------------------------------
   var last = 0;
@@ -616,6 +636,15 @@
     exportConfig: exportConfig,
     importConfig: importConfig,
     resetAll: resetAll,
+    codec: codec,
+    resetKeybinds: function () {
+      order.forEach(function (id) { store.keybinds[id] = mods[id].def.keybind || ''; store.bindModes[id] = 'toggle'; });
+      save(); emit('keybindChanged', null, null);
+    },
+    clearKeybinds: function () {
+      order.forEach(function (id) { store.keybinds[id] = ''; });
+      save(); emit('keybindChanged', null, null);
+    },
     get extraMods() { return store.extraMods.slice(); },
     _store: store,
     _save: save

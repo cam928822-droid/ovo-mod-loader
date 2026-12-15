@@ -77,8 +77,8 @@
       }
     }
     var top = route[route.length - 1];
-    route.goal = { x: top.x + top.w / 2, y: top.y - 60 };
-    return { pieces: pieces, route: route, gems: gems, goal: route.goal, height: -top.y, checkEvery: cfg.checkEvery };
+    var checkpoints = route.filter(function (r) { return r.i && cfg.checkEvery && r.i % cfg.checkEvery === 0; }).map(function (r) { return { x: r.x, y: r.y, w: r.w }; });
+    return { pieces: pieces, gems: gems, goal: { x: top.x + top.w / 2, y: top.y - 60 }, checkpoints: checkpoints };
   }
 
   var MAPS = {
@@ -95,14 +95,38 @@
       desc: 'Pixel-tight jumps, near-max heights and spike traps. Only for the best.',
       cfg: { seed: 4421, steps: 80, rise: [92, 118], width: [40, 240], gapFactor: [0.68, 0.88], spikeChance: 0.6, midSpikes: true, thruChance: 0.15, wander: 900, gemEvery: 10, checkEvery: 20 } }
   };
-  Object.keys(MAPS).forEach(function (id) { MAPS[id].data = generate(MAPS[id].cfg); });
+  Object.keys(MAPS).forEach(function (id) {
+    var m = MAPS[id], d = generate(m.cfg);
+    m.id = id; m.pieces = d.pieces; m.gems = d.gems; m.goal = d.goal; m.checkpoints = d.checkpoints;
+  });
+
+  // --- map helpers ------------------------------------------------------------------
+  function bounds(def) {
+    var b = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+    function add(x, y) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); }
+    (def.pieces || []).forEach(function (p) { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); });
+    if (def.goal) add(def.goal.x, def.goal.y - 100);
+    (def.gems || []).forEach(function (g) { add(g.x, g.y); });
+    return b;
+  }
+  function lib() { var d = M._store.data; d.mapLib = d.mapLib || {}; return d.mapLib; }
+  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
+  /** Clean copy of a map for saving/sharing (only the fields a map needs). */
+  function clean(def) {
+    var r = function (n) { return Math.round(n); };
+    return {
+      v: 1, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
+      pieces: (def.pieces || []).map(function (p) { return { t: p.t, x: r(p.x), y: r(p.y), w: r(p.w), h: r(p.h) }; }),
+      goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
+      gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
+      checkpoints: (def.checkpoints || []).map(function (c) { return { x: r(c.x), y: r(c.y), w: r(c.w || 64) }; })
+    };
+  }
 
   // --- runtime ------------------------------------------------------------------------
   var active = null, hudEl = null;
   var CLEAR = ['solid', 'solid2', 'solid3', 'solidmove', 'groundpoundsolid', 'jumpthrough', 'spike', 'spike2', 'rocket', 'rocketlauncher', 'coin', 'jumpboost', 'portal', 'gravityzone',
     'buttontrigger', 'triggerarea', 'noentry', 'cameratrigger', 'movearea', 'decor', 'decor2', 'layoutnumber', 'layoutsubtitle', 'bgparticles'];
-
-  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
 
   function clearLevel(p) {
     var o = O(), keep = o.playerParts();
@@ -114,85 +138,96 @@
       else if (tex !== 'collider') inst.visible = false;
     });
   }
+  /**
+   * Clears the host level, enlarges it to fit `def`, spawns its pieces.
+   * Returns the origin (where map coordinate 0,0 is in the level). Used by the player and the editor.
+   */
+  function stage(def, fixed) {
+    var o = O(), p = o.player(), rt = o.rt();
+    if (!p || !rt || o.layoutName() !== HOST) return null;
+    var L = rt.running_layout;
+    if (!M.maps._saved) M.maps._saved = { w: L.width, h: L.height };
+    var b = bounds(def), origin;
+    if (fixed) { L.width = fixed.w; L.height = fixed.h; origin = { x: fixed.ox, y: fixed.oy }; }
+    else {
+      L.width = Math.max(M.maps._saved.w, Math.round(b.maxX - b.minX + 3600));
+      L.height = Math.round(b.maxY - b.minY + 2600);
+      origin = { x: Math.round(-b.minX + 1800), y: Math.round(-b.minY + 1000) };
+    }
+    L.unbounded_scrolling = true;
+    clearLevel(p);
+    var made = [];
+    (def.pieces || []).forEach(function (pc) {
+      var inst = o.spawn(pc.t, origin.x + pc.x, origin.y + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.t === 'spike' ? 32 : pc.h, 0);
+      if (inst) made.push(inst);
+    });
+    return { origin: origin, made: made, bounds: b };
+  }
+  function restoreLayout() {
+    var rt = O().rt(), s = M.maps._saved;
+    if (s && rt && rt.running_layout && rt.running_layout.name === HOST) { rt.running_layout.width = s.w; rt.running_layout.height = s.h; M.maps._saved = null; }
+  }
 
   function build() {
     if (!active) return;
     var o = O(), p = o.player();
-    if (!p || o.layoutName() !== HOST) return;
-    // OvO kills you above the top edge of a level, so make the level tall enough
-    // and build the tower inside it, starting near the bottom.
-    var L = o.rt().running_layout, d = active.map.data;
-    if (!active.saved) active.saved = { w: L.width, h: L.height };
-    L.width = Math.max(active.saved.w, 2 * (active.map.cfg.wander + 1800));
-    L.height = Math.round(d.height + 2400);
-    active.origin = { x: Math.round(L.width / 2), y: Math.round(d.height + 800) };
-    var ox = active.origin.x, oy = active.origin.y;
-    clearLevel(p);
-    var spawned = 0;
-    active.map.data.pieces.forEach(function (pc) {
-      var inst = o.spawn(pc.t, ox + pc.x, oy + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.h, 0);
-      if (inst) spawned++;
-    });
-    L.unbounded_scrolling = true;
+    var st = stage(active.map);
+    if (!st) return;
+    active.origin = st.origin; active.bounds = st.bounds;
     var spot = active.checkpoint || { x: 0, y: 0 };
-    o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
-    var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
-    active.built = spawned;
+    o.setPos(p, st.origin.x + spot.x, st.origin.y + spot.y - p.height / 2 - 2);
+    var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; b.enabled = true; }
   }
 
-  function start(id) {
-    var o = O(), keepSaved = active && active.saved;
-    active = { id: id, map: MAPS[id], t0: performance.now(), checkpoint: null, saved: keepSaved || null, gems: MAPS[id].data.gems.map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null };
+  function play(def, opts) {
+    var o = O();
+    M.maps.editor && M.maps.editor.close && M.maps.editor.close(true);
+    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
     ensureHud();
-    if (o.layoutName() === HOST) { o.restart(); } else o.goTo(HOST);
-    M.notify(active.map.name, 'Climb to the top!', 'info');
+    if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
+    M.notify(def.name, def.goal ? 'Reach the 🏆!' : 'No goal set: just explore', 'info');
   }
-  function stop() {
-    var rt = O().rt();
-    if (active && active.saved && rt && rt.running_layout && rt.running_layout.name === HOST) { rt.running_layout.width = active.saved.w; rt.running_layout.height = active.saved.h; }
+  function stop(restart) {
+    if (active) restoreLayout();
+    var wasTest = active && active.test;
     active = null; if (hudEl) hudEl.style.display = 'none';
+    if (restart) O().restart();
+    return wasTest;
   }
 
-  var pendingRestore = null;
   M.on('levelStart', function (name) {
-    if (!active) {
-      if (pendingRestore && name === HOST) { var L0 = O().rt().running_layout; L0.width = pendingRestore.w; L0.height = pendingRestore.h; pendingRestore = null; }
-      return;
-    }
-    if (name !== HOST) { pendingRestore = active.saved || null; stop(); return; }
+    if (!active) return;
+    if (name !== HOST) { stop(false); return; }
     setTimeout(build, 60);
   });
 
-  // progress, checkpoints, gems, win, void rescue
   function tickMap() {
     if (!active || !active.origin || O().layoutName() !== HOST) return;
     var o = O(), p = o.player(); if (!p) return;
     var ox = active.origin.x, oy = active.origin.y, lx = p.x - ox, ly = p.y + p.height / 2 - oy;
-    var h = Math.max(0, -ly);
-    active.maxH = Math.max(active.maxH, h);
-    var data = active.map.data;
-    if (o.onFloor() && data.checkEvery) {
-      for (var i = 0; i < data.route.length; i++) {
-        var r = data.route[i];
-        if (r.i && r.i % data.checkEvery === 0 && Math.abs(ly - r.y) < 6 && lx > r.x - 4 && lx < r.x + r.w + 4) {
-          if (!active.checkpoint || active.checkpoint.i !== r.i) { active.checkpoint = { x: r.x + r.w / 2, y: r.y, i: r.i }; F().textAtPlayer('CHECKPOINT', { color: '#22d3ee', size: 18 }); F().sfx.blip(); }
+    active.maxH = Math.max(active.maxH, -ly);
+    var d = active.map;
+    if (o.onFloor()) {
+      (d.checkpoints || []).forEach(function (c, i) {
+        if (Math.abs(ly - c.y) < 8 && lx > c.x - 4 && lx < c.x + (c.w || 64) + 4 && (!active.checkpoint || active.checkpoint.i !== i)) {
+          active.checkpoint = { x: c.x + (c.w || 64) / 2, y: c.y, i: i };
+          F().textAtPlayer('CHECKPOINT', { color: '#22d3ee', size: 18 }); F().sfx.blip();
         }
-      }
+      });
     }
     active.gems.forEach(function (g) {
       if (!g.got && Math.abs(lx - g.x) < 40 && Math.abs(ly - p.height / 2 - g.y) < 50) { g.got = true; F().burst(ox + g.x, oy + g.y, { count: 22, colors: ['#b388ff', '#fff', '#22d3ee'], speed: 220, gravity: 0, life: 0.6 }); F().sfx.coin(); }
     });
-    if (!active.won && Math.abs(lx - data.goal.x) < 70 && Math.abs(ly - data.goal.y) < 90) {
+    if (d.goal && !active.won && Math.abs(lx - d.goal.x) < 70 && Math.abs(ly - d.goal.y) < 90) {
       active.won = true;
-      var t = (performance.now() - active.t0) / 1000, s = store(), prev = s.best[active.id];
-      if (!prev || t < prev) s.best[active.id] = t;
-      s.won[active.id] = true; M._save();
+      var t = (performance.now() - active.t0) / 1000, s = store(), key = active.id || ('custom:' + d.name), prev = s.best[key];
+      if (!active.test && (!prev || t < prev)) s.best[key] = t;
+      s.won[key] = true; M._save();
       F().sfx.win(); F().shake(6);
       for (var k = 0; k < 6; k++) (function (k) { setTimeout(function () { F().burst(innerWidth * (0.2 + Math.random() * 0.6), innerHeight * (0.2 + Math.random() * 0.3), { screen: true, count: 70, color: 'rainbow', speed: 330, gravity: 160, drag: 1.2, life: 1.3 }); }, k * 250); })(k);
-      M.notify(active.map.name, 'Reached the top in ' + t.toFixed(2) + 's' + (!prev || t < prev ? ' · NEW BEST' : ''), 'on');
+      M.notify(d.name, 'Finished in ' + t.toFixed(2) + 's' + (!active.test && (!prev || t < prev) ? ' · NEW BEST' : ''), 'on');
     }
-    // fell off the sides into the void: back to checkpoint or start
-    if (ly > 900) {
+    if (active.bounds && ly > active.bounds.maxY + 900) {
       var spot = active.checkpoint || { x: 0, y: 0 };
       o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
       var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
@@ -211,59 +246,86 @@
   }
   function renderHud() {
     if (!active || !hudEl) return;
-    var d = active.map.data, o = O(), p = o.player();
-    var h = p && active.origin ? Math.max(0, active.origin.y - (p.y + p.height / 2)) : 0;
-    var pct = Math.min(100, h / d.height * 100), best = store().best[active.id];
-    var t = active.won ? '<b style="color:#3ee08f">TOP!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
+    var d = active.map, o = O(), p = o.player();
+    var lx = p && active.origin ? p.x - active.origin.x : 0, ly = p && active.origin ? p.y + p.height / 2 - active.origin.y : 0;
+    var pct = 0;
+    if (d.goal) { var full = Math.hypot(d.goal.x, d.goal.y) || 1; pct = Math.max(0, Math.min(100, (1 - Math.hypot(d.goal.x - lx, d.goal.y - ly) / full) * 100)); }
+    var key = active.id || ('custom:' + d.name), best = store().best[key];
+    var t = active.won ? '<b style="color:#3ee08f">DONE!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
     var gems = active.gems.filter(function (g) { return g.got; }).length;
     hudEl.querySelector('.b').innerHTML =
-      '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + active.map.color + '">' + active.map.name + '</b><span class="dim">' + active.map.diff + '</span></div>' +
+      '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + (d.color || '#22d3ee') + '">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
       '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
-      '<span class="mono">' + Math.round(h / 10) + 'm</span> <span class="dim">/ ' + Math.round(d.height / 10) + 'm · best height ' + Math.round(active.maxH / 10) + 'm</span><br>' +
-      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + ' · 💎 ' + gems + '/' + active.gems.length + (active.checkpoint ? ' · ⚑ ' + active.checkpoint.i : '') + '</span>';
+      '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
+      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
+      (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
-  function hookMap() {
-    O().onAfterTick(tickMap);
-    O().onDraw(function (g, info) {
-      if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
-      var o = O(), L = info.player.layer, ox = active.origin.x, oy = active.origin.y, d = active.map.data, t = performance.now() / 1000;
-      // goal
-      var gs = o.toScreen(L, ox + d.goal.x, oy + d.goal.y);
+  /** Draw a map's markers (goal, checkpoints, gems). Shared with the editor. */
+  function drawMarkers(g, L, origin, d, state) {
+    var o = O(), t = performance.now() / 1000;
+    if (d.goal) {
+      var gs = o.toScreen(L, origin.x + d.goal.x, origin.y + d.goal.y);
       if (gs) {
         var gr = g.createRadialGradient(gs.x, gs.y, 4, gs.x, gs.y, 70);
         gr.addColorStop(0, 'rgba(255,215,90,.9)'); gr.addColorStop(1, 'rgba(255,215,90,0)');
         g.fillStyle = gr; g.beginPath(); g.arc(gs.x, gs.y, 70, 0, 6.283); g.fill();
-        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
+        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
       }
-      // checkpoints
-      if (d.checkEvery) d.route.forEach(function (r) {
-        if (!r.i || r.i % d.checkEvery) return;
-        var s = o.toScreen(L, ox + r.x + r.w / 2, oy + r.y); if (!s) return;
-        var on = active.checkpoint && active.checkpoint.i >= r.i;
-        g.strokeStyle = on ? '#22d3ee' : 'rgba(255,255,255,.6)'; g.lineWidth = 2;
-        g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
-        g.fillStyle = on ? '#22d3ee' : 'rgba(255,255,255,.6)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
-      });
-      // gems
-      active.gems.forEach(function (gm, i) {
-        if (gm.got) return;
-        var s = o.toScreen(L, ox + gm.x, oy + gm.y + Math.sin(t * 3 + i) * 5); if (!s) return;
-        g.save(); g.translate(s.x, s.y); g.rotate(Math.PI / 4);
-        g.fillStyle = '#b388ff'; g.shadowColor = '#b388ff'; g.shadowBlur = 14; g.fillRect(-8, -8, 16, 16);
-        g.restore();
-      });
-      renderHud();
-    }, 1);
+    }
+    (d.checkpoints || []).forEach(function (c, i) {
+      var s = o.toScreen(L, origin.x + c.x + (c.w || 64) / 2, origin.y + c.y); if (!s) return;
+      var on = state && state.checkpoint && state.checkpoint.i >= i;
+      g.strokeStyle = on ? '#22d3ee' : 'rgba(80,80,80,.8)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
+      g.fillStyle = on ? '#22d3ee' : 'rgba(120,120,120,.9)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
+    });
+    (state ? state.gems : (d.gems || [])).forEach(function (gm, i) {
+      if (gm.got) return;
+      var s = o.toScreen(L, origin.x + gm.x, origin.y + gm.y + Math.sin(t * 3 + i) * 5); if (!s) return;
+      g.save(); g.translate(s.x, s.y); g.rotate(Math.PI / 4);
+      g.fillStyle = '#b388ff'; g.shadowColor = '#b388ff'; g.shadowBlur = 14; g.fillRect(-8, -8, 16, 16);
+      g.restore();
+    });
   }
-  hookMap();
+
+  O().onAfterTick(tickMap);
+  O().onDraw(function (g, info) {
+    if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
+    drawMarkers(g, info.player.layer, active.origin, active.map, active);
+    renderHud();
+  }, 1);
+  window.addEventListener('keydown', function (e) {
+    if (e.code === 'Escape' && active && active.test && !(M.client && document.querySelector('#ovo-client-host') && document.querySelector('#ovo-client-host').shadowRoot.querySelector('.root.open'))) {
+      var def = active.map; stop(false); M.maps.editor.open(def);
+    }
+  }, true);
+
+  // --- public API (used by the Maps page and the editor) ----------------------------
+  M.maps = {
+    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds,
+    active: function () { return active; },
+    library: lib,
+    save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
+    remove: function (id) { delete lib()[id]; M._save(); },
+    best: function (key) { return store().best[key]; },
+    toCode: function (def) { return M.codec.encode('map', clean(def)); },
+    fromCode: function (code) {
+      var r = M.codec.decode(code);
+      if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
+      var d = clean(r.data || {});
+      if (!d.pieces.length) throw new Error('That map is empty.');
+      d.pieces = d.pieces.filter(function (p) { return ['solid', 'jumpthrough', 'spike'].indexOf(p.t) !== -1; }).slice(0, 2000);
+      return d;
+    }
+  };
 
   Object.keys(MAPS).forEach(function (id) {
     var m = MAPS[id];
     M.register({
       id: id, name: m.name, category: CAT, kind: 'action',
-      description: m.diff + ' · ' + Math.round(m.data.height / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
-      onRun: function () { start(id); }
+      description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
+      onRun: function () { play(m); }
     });
   });
 
@@ -272,7 +334,8 @@
     description: 'Stop the current map and reload the normal level.',
     onRun: function (ctx) {
       if (!active) return ctx.notify('No map running', 'error');
-      stop(); O().restart();
+      var d = active.map, test = stop(true);
+      if (test) setTimeout(function () { M.maps.editor.open(d); }, 50);
     }
   });
 })();

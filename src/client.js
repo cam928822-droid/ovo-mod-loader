@@ -14,7 +14,7 @@
   global.__ovoClientLoaded = true;
 
   var store = M._store;
-  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
+  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Skins', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
   var ICONS = {
     Movement: '<path d="M13 4l7 8-7 8M4 12h15"/>',
     Player: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.2-4 4-6 7-6s5.8 2 7 6"/>',
@@ -27,6 +27,10 @@
     Effects: '<path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
     Challenges: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/>',
     Maps: '<path d="M12 3l7 18H5zM9.5 14h5M8 18h8"/>',
+    Skins: '<path d="M8 3l-5 4 3 4 2-1v11h8V10l2 1 3-4-5-4c-.6 1.7-2.1 2.8-4 2.8S8.6 4.7 8 3z"/>',
+    Favorites: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    Recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    Keybinds: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
     Settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     HUDEdit: '<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
     Search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
@@ -37,6 +41,14 @@
     return '<svg width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
   }
 
+  var CHANGELOG = [
+    'Skins page: equip any OvO skin, mix parts from different skins, and add hats, accessories, a cape and an outline.',
+    'Custom skins and custom maps can be shared with a simple OVOSKIN- / OVOMAP- code.',
+    'Map editor: build your own maps with platforms, spikes, checkpoints, gems, start and goal, then test-play them.',
+    'Favorites (click ☆ on any module), Recent, and a full Keybinds page with clash warnings.',
+    'Profiles: save and switch whole setups. Turn every module in a category off in one click.',
+    'Fixed: sliders, text boxes and mouse-wheel scrolling in the menu.'
+  ];
   var DEFAULTS = {
     accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
     animations: true, toasts: true, toastPos: 'bottom-right', hudScale: 1, hudOpacity: 0.62, hudRadius: 10,
@@ -185,7 +197,27 @@
     '.fab{position:fixed;right:14px;bottom:14px;z-index:2147483630;display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:999px;padding:7px 13px 7px 9px;font-size:12px;font-weight:750;cursor:pointer;opacity:.55;transition:opacity .15s}',
     '.fab:hover{opacity:1}',
     '.fab .k{color:var(--dim);font-weight:600}',
-    '.root.open .fab,.root.hidefab .fab{display:none}'
+    '.root.open .fab,.root.hidefab .fab{display:none}',
+    '.star{border:0;background:none;color:var(--dim);font-size:16px;line-height:1;cursor:pointer;padding:2px 3px;border-radius:6px;flex:none}',
+    '.star:hover{color:#ffd166}',
+    '.star.on{color:#ffd166;text-shadow:0 0 10px rgba(255,209,102,.6)}',
+    '.extra-wide{grid-column:1/-1;display:grid;gap:10px}',
+    '.kbtable{display:grid;gap:4px}',
+    '.kbrow{display:grid;grid-template-columns:1fr 110px 130px 28px;gap:8px;align-items:center;padding:6px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}',
+    '.kbrow.conflict{border-color:#ff6b6b;background:rgba(255,107,107,.08)}',
+    '.kbrow.game{border-color:#ffd166}',
+    '.kbrow .nm2{font-weight:650;font-size:12.5px}',
+    '.kbrow .nm2 small{display:block;color:var(--dim);font-weight:500;font-size:11px}',
+    '.kbcat{color:var(--dim);font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;padding:10px 4px 2px}',
+    '.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}',
+    '.tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 6px;border-radius:12px;background:var(--panel);border:1px solid var(--line);cursor:pointer;color:var(--text);font-size:11.5px;font-weight:650;text-align:center}',
+    '.tile:hover{background:var(--panel2);border-color:rgba(255,255,255,.18)}',
+    '.tile.on{border-color:var(--a);box-shadow:0 0 0 1px var(--a) inset;background:color-mix(in srgb,var(--a) 18%,transparent)}',
+    '.tile canvas{width:56px;height:56px;image-rendering:pixelated}',
+    '.listrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}',
+    '.listrow .grow{flex:1;min-width:0}',
+    '.listrow b{display:block;font-size:13px}',
+    '.listrow small{color:var(--dim);font-size:11px}'
   ].join('\n');
 
   // ---------------------------------------------------------------------------
@@ -235,7 +267,7 @@
       h('div', null, [h('b', { text: 'OvO Client' }), h('small', { text: 'Mod Loader ' + M.version })])
     ]));
     side.appendChild(h('div', { class: 'navlbl', text: 'Modules' }));
-    ['All'].concat(CATEGORIES).forEach(function (c) {
+    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
       var b = h('button', { class: 'nav', onclick: function () { go(c); } });
       b.innerHTML = icon(c === 'All' ? 'Bolt' : c) + '<span>' + c + '</span><span class="cnt"></span>';
       navEls[c] = b;
@@ -243,6 +275,10 @@
     });
     side.appendChild(h('div', { class: 'grow' }));
     side.appendChild(h('div', { class: 'navlbl', text: 'Client' }));
+    var kbBtn = h('button', { class: 'nav', onclick: function () { go('Keybinds'); } });
+    kbBtn.innerHTML = icon('Keybinds') + '<span>Keybinds</span>';
+    navEls.Keybinds = kbBtn;
+    side.appendChild(kbBtn);
     var hudBtn = h('button', { class: 'nav', onclick: function () { startHudEdit(); } });
     hudBtn.innerHTML = icon('HUDEdit') + '<span>Edit HUD layout</span>';
     side.appendChild(hudBtn);
@@ -358,10 +394,17 @@
   // ---------------------------------------------------------------------------
   // Rendering
   // ---------------------------------------------------------------------------
+  function favs() { store.favorites = store.favorites || {}; return store.favorites; }
+  function recent() { store.recent = store.recent || []; return store.recent; }
   function modsFor(page) {
     var all = M.list();
+    if (page === 'Recent') {
+      var byId = {}; all.forEach(function (m) { byId[m.id] = m; });
+      all = recent().map(function (id) { return byId[id]; }).filter(Boolean);
+    }
     return all.filter(function (m) {
-      if (page !== 'All' && page !== 'Settings' && m.category !== page) return false;
+      if (page === 'Favorites') { if (!favs()[m.id]) return false; }
+      else if (page !== 'All' && page !== 'Recent' && page !== 'Settings' && m.category !== page) return false;
       if (state.enabledOnly && !m.enabled) return false;
       if (state.query) {
         var hay = (m.name + ' ' + m.description + ' ' + m.category).toLowerCase();
@@ -373,11 +416,11 @@
 
   function updateCounts() {
     var all = M.list();
-    ['All'].concat(CATEGORIES).forEach(function (c) {
-      var list = c === 'All' ? all : all.filter(function (m) { return m.category === c; });
+    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
+      var list = c === 'All' ? all : c === 'Favorites' ? all.filter(function (m) { return favs()[m.id]; }) : c === 'Recent' ? recent() : all.filter(function (m) { return m.category === c; });
       var on = list.filter(function (m) { return m.enabled; }).length;
       var el = navEls[c] && navEls[c].querySelector('.cnt');
-      if (el) el.textContent = on ? on + '/' + list.length : String(list.length);
+      if (el) el.textContent = c === 'Recent' ? (list.length ? String(list.length) : '') : (on ? on + '/' + list.length : String(list.length));
     });
   }
 
@@ -386,14 +429,28 @@
     updateCounts();
     if (!state.open) return;
     if (state.page === 'Settings') return renderSettings();
+    if (state.page === 'Keybinds') return renderKeybinds();
     titleEl.textContent = state.query ? 'Search' : state.page;
     var list = modsFor(state.query ? 'All' : state.page);
     subEl.textContent = '  ' + list.length + ' module' + (list.length === 1 ? '' : 's');
+    var onHere = list.filter(function (m) { return m.enabled; });
+    if (onHere.length && !state.query) {
+      subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + onHere.length + ' off', onclick: function () { onHere.forEach(function (m) { M.disable(m.id, { silent: true }); }); M.notify(state.page, 'Turned ' + onHere.length + ' off', 'off'); render(); } }));
+    }
     gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
     bodyEl.firstChild !== gridEl && bodyEl.replaceChild(gridEl, bodyEl.firstChild);
     gridEl.textContent = '';
+    if (!state.query && extras[state.page]) {
+      extras[state.page].forEach(function (fn) {
+        var box = h('div', { class: 'extra-wide' });
+        try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
+        gridEl.appendChild(box);
+      });
+    }
     if (!list.length) {
-      gridEl.appendChild(h('div', { class: 'empty', html: state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : (state.enabledOnly ? 'Nothing enabled here yet.' : 'No modules in this category.') }));
+      var emptyText = state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : state.enabledOnly ? 'Nothing enabled here yet.' :
+        state.page === 'Favorites' ? 'No favorites yet.<br>Click the ☆ on any module to pin it here.' : state.page === 'Recent' ? 'Modules you turn on or run show up here.' : 'No modules in this category.';
+      gridEl.appendChild(h('div', { class: 'empty', html: emptyText }));
     }
     list.forEach(function (m) { gridEl.appendChild(card(m)); });
     renderDetail();
@@ -410,7 +467,9 @@
       control = h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', 'aria-label': 'Toggle ' + m.name,
         onclick: function (e) { e.stopPropagation(); M.toggle(m.id); } });
     }
-    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), control]));
+    var star = h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: favs()[m.id] ? 'Remove from favorites' : 'Add to favorites', text: favs()[m.id] ? '★' : '☆',
+      onclick: function (e) { e.stopPropagation(); toggleFav(m.id); } });
+    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), star, control]));
     c.appendChild(h('div', { class: 'ds', text: m.description }));
     var ft = h('div', { class: 'ft' });
     if (m.keybind) ft.appendChild(h('span', { class: 'kbd', text: keyName(m.keybind) + (m.bindMode === 'hold' ? ' (hold)' : '') }));
@@ -426,6 +485,11 @@
       if (e.key === ' ') { e.preventDefault(); M.toggle(m.id); }
     });
     return c;
+  }
+
+  function toggleFav(id) {
+    if (favs()[id]) delete favs()[id]; else favs()[id] = true;
+    M._save(); render();
   }
 
   function select(id) {
@@ -446,6 +510,7 @@
     closeX.innerHTML = icon('Close', 14);
     dp.appendChild(h('div', { class: 'dp-hd' }, [
       h('div', { style: 'flex:1;min-width:0' }, [h('h3', { text: m.name }), h('p', { text: m.description })]),
+      h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: 'Favorite', text: favs()[m.id] ? '★' : '☆', onclick: function () { toggleFav(m.id); } }),
       ctrl, closeX
     ]));
     if (m.error) dp.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
@@ -581,6 +646,63 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Keybinds page
+  // ---------------------------------------------------------------------------
+  var GAME_KEYS = { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1, KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, Space: 1 };
+  var kbState = { q: '', boundOnly: false };
+  function renderKeybinds() {
+    titleEl.textContent = 'Keybinds';
+    var all = M.list();
+    var count = {};
+    all.forEach(function (m) { if (m.keybind) count[m.keybind] = (count[m.keybind] || 0) + 1; });
+    var conflicts = Object.keys(count).filter(function (k) { return count[k] > 1; });
+    subEl.textContent = '  ' + all.filter(function (m) { return m.keybind; }).length + ' keys bound' + (conflicts.length ? ' · ' + conflicts.length + ' clash' + (conflicts.length > 1 ? 'es' : '') : '');
+    bodyEl.classList.remove('detail');
+    detailEl.textContent = '';
+    var page = h('div', { class: 'page', style: 'grid-template-columns:1fr' });
+    var q = h('input', { class: 'inp', style: 'width:220px', placeholder: 'Filter…', value: kbState.q, oninput: function (e) { kbState.q = e.target.value.toLowerCase(); renderKeybinds(); var again = bodyEl.querySelector('input.inp'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } } });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Controls' }),
+      h('div', { class: 'row' }, [h('div', { class: 'lb', html: 'Menu key<small>Opens and closes OvO Client</small>' }), keyButton(cfg('menuKey'), setMenuKey)]),
+      h('div', { class: 'hint', html: 'Red = two modules share a key. Yellow = the game also uses that key (moving or jumping). Backspace clears a key, Esc cancels.' }),
+      h('div', { class: 'btns' }, [
+        q,
+        h('button', { class: 'chip' + (kbState.boundOnly ? ' on' : ''), text: 'Only bound keys', onclick: function () { kbState.boundOnly = !kbState.boundOnly; renderKeybinds(); } }),
+        h('button', { class: 'btn', text: 'Reset to defaults', onclick: function () { if (global.confirm('Put every keybind back to its default?')) { M.resetKeybinds(); M.notify('Keybinds', 'Back to defaults', 'info'); } } }),
+        h('button', { class: 'btn bad', text: 'Clear all', onclick: function () { if (global.confirm('Remove every keybind?')) { M.clearKeybinds(); M.notify('Keybinds', 'All cleared', 'info'); } } })
+      ])
+    ]));
+    var table = h('div', { class: 'kbtable' });
+    CATEGORIES.forEach(function (cat) {
+      var rows = all.filter(function (m) {
+        return m.category === cat && (!kbState.boundOnly || m.keybind) && (!kbState.q || (m.name + ' ' + keyName(m.keybind)).toLowerCase().indexOf(kbState.q) !== -1);
+      });
+      if (!rows.length) return;
+      table.appendChild(h('div', { class: 'kbcat', text: cat }));
+      rows.forEach(function (m) {
+        var cls = 'kbrow' + (m.keybind && count[m.keybind] > 1 ? ' conflict' : m.keybind && GAME_KEYS[m.keybind] ? ' game' : '');
+        var mode = m.kind === 'toggle'
+          ? seg(['toggle', 'hold'], m.bindMode, function (v) { M.setBindMode(m.id, v); }, { toggle: 'Toggle', hold: 'Hold' })
+          : h('span', { class: 'tag act', text: 'Action' });
+        table.appendChild(h('div', { class: cls }, [
+          h('div', { class: 'nm2', html: escapeHtml(m.name) + (m.keybind && count[m.keybind] > 1 ? '<small style="color:#ff8f8f">Same key as another module</small>' : m.keybind && GAME_KEYS[m.keybind] ? '<small style="color:#ffd166">The game uses this key too</small>' : '') }),
+          keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); }),
+          mode,
+          h('button', { class: 'iconbtn', style: 'width:26px;height:26px', title: 'Clear', html: icon('Close', 12), onclick: function () { M.setKeybind(m.id, ''); } })
+        ]));
+      });
+    });
+    page.appendChild(table);
+    if (bodyEl.firstChild !== page) bodyEl.replaceChild(page, bodyEl.firstChild);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Page panels other files can add (Skins gallery, custom maps…)
+  // ---------------------------------------------------------------------------
+  var extras = {};
+  function addExtra(page, fn) { (extras[page] = extras[page] || []).push(fn); queueRender(); }
+
+  // ---------------------------------------------------------------------------
   // Client settings page
   // ---------------------------------------------------------------------------
   function setMenuKey(code) { if (code) setCfg('menuKey', code); }
@@ -686,6 +808,34 @@
       extra
     ]));
 
+    var PROFILE_KEY = 'ovoModLoader:profiles';
+    var profiles = {};
+    try { profiles = JSON.parse(global.localStorage.getItem(PROFILE_KEY)) || {}; } catch (e) { profiles = {}; }
+    function saveProfiles() { try { global.localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles)); } catch (e) { M.notify('Profiles', 'Could not save', 'error'); } }
+    var pname = h('input', { class: 'inp', style: 'flex:1', placeholder: 'Profile name (e.g. Speedrun, Chill)' });
+    var plist = h('div', { class: 'col' });
+    Object.keys(profiles).sort().forEach(function (name) {
+      plist.appendChild(h('div', { class: 'listrow' }, [
+        h('div', { class: 'grow' }, [h('b', { text: name })]),
+        h('button', { class: 'btn pri', text: 'Load', onclick: function () { try { M.importConfig(profiles[name]); applyTheme(); M.notify('Profile', name + ' loaded', 'info'); render(); } catch (e) { M.notify('Profile', e.message, 'error'); } } }),
+        h('button', { class: 'btn bad', text: 'Delete', onclick: function () { delete profiles[name]; saveProfiles(); render(); } })
+      ]));
+    });
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: 'Profiles' }),
+      h('div', { class: 'hint', text: 'Save your whole setup (modules, settings, keybinds, theme) under a name and switch between setups in one click.' }),
+      h('div', { class: 'row' }, [pname, h('button', { class: 'btn pri', text: 'Save current', onclick: function () {
+        var n = pname.value.trim(); if (!n) return M.notify('Profiles', 'Type a name first', 'error');
+        profiles[n] = M.exportConfig(); saveProfiles(); M.notify('Profile', n + ' saved', 'info'); render();
+      } })]),
+      plist
+    ]));
+
+    page.appendChild(h('div', { class: 'sect' }, [
+      h('h4', { text: "What's new in " + M.version }),
+      h('div', { class: 'hint', html: CHANGELOG.map(function (l) { return '• ' + escapeHtml(l); }).join('<br>') })
+    ]));
+
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'About' }),
       h('div', { class: 'hint', html: 'OvO Client · Mod Loader ' + M.version + ' · ' + M.list().length + ' modules<br>Game version: ' + escapeHtml(M.game.version || 'unknown') + '<br>Fan-made. Not affiliated with Dedra Games.' })
@@ -754,10 +904,20 @@
   M.on('modChanged', queueRender);
   M.on('keybindChanged', queueRender);
   M.on('configLoaded', function () { applyTheme(); queueRender(); });
-  M.on('modToggled', function (m) { toast(m.name, m.enabled ? 'Enabled' : 'Disabled', m.enabled ? 'on' : 'off'); });
+  function pushRecent(id) { var r = recent(); var i = r.indexOf(id); if (i >= 0) r.splice(i, 1); r.unshift(id); r.length = Math.min(r.length, 12); M._save(); }
+  M.on('modToggled', function (m) { if (m.enabled) pushRecent(m.id); toast(m.name, m.enabled ? 'Enabled' : 'Disabled', m.enabled ? 'on' : 'off'); });
+  M.on('modRan', function (m) { pushRecent(m.id); });
   M.on('notify', function (n) { toast(n.title, n.text, n.kind); });
 
-  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go };
+  var ui = { h: h, icon: icon, keyName: keyName, seg: seg, keyButton: keyButton, toast: toast, render: function () { queueRender(); }, escape: escapeHtml };
+  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go, addExtra: addExtra, ui: ui };
+  setTimeout(function () {
+    if (store.client.lastVersion !== M.version) {
+      var first = !store.client.lastVersion;
+      store.client.lastVersion = M.version; M._save();
+      toast(first ? 'Welcome to OvO Client ' + M.version : 'Updated to ' + M.version, first ? 'Press ' + keyName(cfg('menuKey')) + ' to open the menu' : "See what's new in Client Settings", 'info');
+    }
+  }, 1500);
   M.menu = M.client; // backward compatibility
 
   if (document.body) build();
