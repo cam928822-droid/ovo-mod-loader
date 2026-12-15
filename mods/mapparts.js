@@ -156,8 +156,12 @@
         if (dir === 'right') return o.spawn('gravityzone', x, y + h, h, w, -HALF_PI);
         return o.spawn('gravityzone', x + w, y + h, w, h, Math.PI);
       case 'sign':
-        inst = o.spawn('layoutsubtitle', x, y, 0, 0, 0);
-        if (inst) { inst.text = String(pc.text || ''); inst.text_changed = true; inst.characterScale = num(pc.size, 1); inst.halign = 1; }
+        // The text wraps and centres across the sign's width. The game skips lines that don't fit the
+        // height, so make it tall enough for every line (the text is top-aligned, so this moves nothing).
+        var txt = String(pc.text || ''), sz = num(pc.size, 1), lh = 16 * sz, cpl = Math.max(1, Math.floor(w / lh));
+        var lines = Math.ceil(txt.length / cpl) + txt.split('\n').length + 1;
+        inst = o.spawn('layoutsubtitle', x, y, w, Math.max(h, lines * lh), 0);
+        if (inst) { inst.text = txt; inst.text_changed = true; inst.characterScale = sz; inst.halign = 1; }
         return inst;
       default:
         return null; // popup, coin, start, flag, checkpoint, gem are drawn/handled by the mod
