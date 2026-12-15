@@ -331,30 +331,53 @@
   function hook() {
     var rt = api.rt();
     if (!rt || hookedRt === rt || typeof rt.tick !== 'function') return !!hookedRt;
-    var orig = rt.tick;
-    rt.tick = function () {
-      for (var i = 0; i < before.length; i++) { try { before[i](rt); } catch (e) { console.error(e); } }
-      var r = orig.apply(this, arguments);
-      for (var j = 0; j < after.length; j++) { try { after[j](rt); } catch (e) { console.error(e); } }
-      return r;
-    };
-    // Run "before draw" handlers between the game's logic and its rendering.
-    ['drawGL', 'draw'].forEach(function (fnName) {
-      if (typeof rt[fnName] !== 'function') return;
-      var origDraw = rt[fnName];
-      rt[fnName] = function () {
-        for (var i = 0; i < beforeDraw.length; i++) { try { beforeDraw[i](rt); } catch (e) { console.error(e); } }
-        return origDraw.apply(this, arguments);
+    // The host's mod loader may rebuild runtime functions from their source text
+    // (toString + eval), which drops closure variables. So every wrapper below
+    // may only use `this`, `arguments` and the one global hooks object.
+    var H = global.__ovoClientHooks;
+    if (!H || typeof H !== 'object') H = global.__ovoClientHooks = { orig: {} };
+    if (!H.orig) H.orig = {};
+    H.before = before; H.after = after; H.beforeDraw = beforeDraw;
+    H.onChange = function (from, to) { pendingRestart = true; };
+    // A function that already carries our marker (ours, or a copy the host rebuilt
+    // from our source) is not wrapped again; its original stays in H.orig.
+    function ours(f) { try { return Function.prototype.toString.call(f).indexOf('__ovoClientHooks') >= 0; } catch (e) { return false; } }
+    if (!ours(rt.tick)) {
+      H.orig.tick = rt.tick;
+      rt.tick = function () {
+        var H = window.__ovoClientHooks, i, j;
+        for (i = 0; i < H.before.length; i++) { try { H.before[i](this); } catch (e) { console.error(e); } }
+        var r = H.orig.tick.apply(this, arguments);
+        for (j = 0; j < H.after.length; j++) { try { H.after[j](this); } catch (e) { console.error(e); } }
+        return r;
       };
-    });
+    }
+    // Run "before draw" handlers between the game's logic and its rendering.
+    if (typeof rt.drawGL === 'function' && !ours(rt.drawGL)) {
+      H.orig.drawGL = rt.drawGL;
+      rt.drawGL = function () {
+        var H = window.__ovoClientHooks;
+        for (var i = 0; i < H.beforeDraw.length; i++) { try { H.beforeDraw[i](this); } catch (e) { console.error(e); } }
+        return H.orig.drawGL.apply(this, arguments);
+      };
+    }
+    if (typeof rt.draw === 'function' && !ours(rt.draw)) {
+      H.orig.draw = rt.draw;
+      rt.draw = function () {
+        var H = window.__ovoClientHooks;
+        for (var i = 0; i < H.beforeDraw.length; i++) { try { H.beforeDraw[i](this); } catch (e) { console.error(e); } }
+        return H.orig.draw.apply(this, arguments);
+      };
+    }
     // Catch every level change, including OvO's own restart after a death
     // (it keeps the same player object, so watching the player isn't enough).
-    if (typeof rt.doChangeLayout === 'function') {
-      var origChange = rt.doChangeLayout;
+    if (typeof rt.doChangeLayout === 'function' && !ours(rt.doChangeLayout)) {
+      H.orig.doChangeLayout = rt.doChangeLayout;
       rt.doChangeLayout = function (to) {
-        var from = rt.running_layout ? rt.running_layout.name : null;
-        var r = origChange.apply(this, arguments);
-        if (to && from === to.name) pendingRestart = true;
+        var H = window.__ovoClientHooks;
+        var from = this.running_layout ? this.running_layout.name : null;
+        var r = H.orig.doChangeLayout.apply(this, arguments);
+        if (to && from === to.name) H.onChange(from, to);
         return r;
       };
     }
