@@ -16,6 +16,7 @@
     "mapeditor.js",
     "mapeditor-shapes.js",
     "mapeditor-ui.js",
+    "multiplayer.js",
     "misc.js"
   ]
 }
