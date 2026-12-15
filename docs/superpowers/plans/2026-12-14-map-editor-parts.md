@@ -158,3 +158,21 @@
 - [ ] Repro: install OvO Client before the host's mod loader (hooks.js). The host turns `rt.doChangeLayout` back into source text and evals it, so our wrapper's closure variables (`rt`, `origChange`, `pendingRestart`) are lost. Every level change then throws "rt is not defined".
 - [ ] Fix: wrappers for `tick`, `drawGL`/`draw` and `doChangeLayout` must refer only to `this`, `arguments` and one global hook object (e.g. `window.__ovoClientHooks = {origTick, origDraw:{}, origChange, before, after, beforeDraw, onChange(from,to)}`). A copy rebuilt from source text then behaves the same.
 - [ ] Live check: in a fresh page, rebuild each wrapper from its own source with `rt.doChangeLayout = (0,eval)('(' + rt.doChangeLayout.toString() + ')')` (same for tick/drawGL). Then change levels and die/restart. Expect no errors, respawn and levelStart events still firing, and tick hooks still running.
+
+---
+## 0.5.0: OvO black & white look (user approved the quick Blender pistol in OvO B&W style, 20:54)
+Style: flat white shapes with thick black outlines, no colour. Reference render: `/home/claude/blender/scripts/pistol_bw.py`, output `/home/claude/blender/out/pistol_bw_preview.png`. Hover or selected states invert to a black fill with white text. Font: bold system-ui.
+
+### Task 15: Blender item art
+**Files:** create `assets/items/<id>.png` (256×256 icon, transparent background, tight framing) and `assets/items/<id>-s.png` (64×64 in-game sprite) for all 40 item ids in mods/items-list.js; `assets/ui/bg.png` (1600×900 B&W 3D scene of floating platforms and spikes for the home screen, NOT the OvO character or logo); `assets/items/manifest.json`; `blender/items/*.py` render scripts; `mods/items.js` (icons and held sprites load from `M.assetBase + 'items/<id>.png'`, falling back to the emoji).
+- Produces `M.assetBase` = `https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/assets/` (defined in src/ovo-mods.js).
+
+### Task 16: B&W theme everywhere
+**Files:** `src/client.js` (CSS), `mods/home.js`, `mods/items.js` (hotbar CSS only), `mods/mapeditor-ui.js`, `mods/multiplayer.js` (HUD and panel styles), `src/fx.js`/toasts, `mods/hud.js` HUD boxes, `mods/skins.js` page.
+- One set of shared style tokens (`M.ui.theme`) that every DOM UI uses.
+
+### Task 17: Replace the game's own GUI
+**Files:** create `mods/gameui.js`; small hooks in `mods/home.js` (Levels/Settings buttons call `M.gameui`).
+- Hide the game's in-level pause/restart buttons and timer box, and its title-menu buttons under the home screen.
+- Add our own B&W pause menu (Esc or P: Resume, Restart, Levels, Home, Options), level select (unlocked/beaten levels from the game's save, click to play) and options (volume, music, fullscreen, the game's own settings where readable).
+- A `game-ui` module (on by default) toggles all of it back.
