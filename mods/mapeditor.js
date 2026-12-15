@@ -29,11 +29,23 @@
   // ---------------------------------------------------------------------------
   // Open / close
   // ---------------------------------------------------------------------------
+  var session = null; // editor state kept while ▶ Test runs
   function open(def) {
     if (M.maps.active()) M.maps.stop(false);
+    // Coming back from ▶ Test: restore the whole editing session (undo, tool, camera...).
+    var back = session && def && def._editToken === session.token ? session : null;
+    session = null;
+    if (back && !ed) {
+      ed = back.ed; ed.offs = []; ed.staged = null; ed.drag = null;
+      var o0 = O();
+      if (o0.layoutName() === M.maps.HOST) o0.restart(); else o0.goTo(M.maps.HOST);
+      ensureSurface(); ui() && ui().ensure(); M.client && M.client.close();
+      return;
+    }
     var d = def ? clone(def) : { name: 'My map', pieces: [{ t: 'solid', x: -160, y: 0, w: 320, h: 12 }], goal: { x: 0, y: -260 }, gems: [], checkpoints: [], coins: [] };
     d.pieces = d.pieces || []; d.gems = d.gems || []; d.checkpoints = d.checkpoints || []; d.coins = d.coins || [];
-    if (ed) { ed.def = d; ed.sel = null; ed.path = null; ed.portalA = null; ed.drag = null; }
+    // A different map: start a fresh undo history so undo can't bring back the old map (or its id).
+    if (ed) { ed.def = d; ed.sel = null; ed.path = null; ed.portalA = null; ed.drag = null; ed.undo = []; ed.merge = null; }
     else ed = { def: d, tool: 'solid', shape: 'stairs', grid: 16, zoom: 1, cam: null, undo: [], drag: null, sel: null, staged: null, offs: [], hover: null, path: null, portalA: null, merge: null };
     if (def && def.id && String(def.id).indexOf('u') === 0) ed.def.id = def.id;
     var o = O();
@@ -554,6 +566,9 @@
     var d = M.maps.clean(ed.def); d.id = ed.def.id;
     if (!d.pieces.length) return M.notify('Map editor', 'Add a platform first', 'error');
     M.maps._lastEdit = ed.def;
+    var token = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    d._editToken = token;
+    session = { token: token, ed: ed };
     M.maps.play(d, { test: true });
   }
   /** Help line under the top bar. */
