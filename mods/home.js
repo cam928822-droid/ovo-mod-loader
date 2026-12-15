@@ -83,14 +83,14 @@
       var ACC = 'linear-gradient(90deg,#7c5cff,#22d3ee)';
       var items = [
         { label: 'Play', sub: 'Continue where you left off', big: true, run: function () { later(function () { if (!clickGameButton('play')) O().goToLevel(1); }); } },
-        { label: 'Levels', icon: '☰', run: function () { later(function () { O().goTo(LEVELS); }); } },
+        { label: 'Levels', icon: '☰', run: function () { if (M.gameui && M.gameui.openLevels) M.gameui.openLevels(); else later(function () { O().goTo(LEVELS); }); } },
         { label: 'Skins', icon: '🎨', run: function () { page('Skins'); } },
         { label: 'Maps', icon: '🗺', run: function () { page('Maps'); } },
         { label: 'Map Editor', icon: '🛠', run: function () { if (M.maps && M.maps.editor) M.maps.editor.open(); else page('Maps'); } },
         { label: 'Multiplayer', icon: '👥', run: function () { page('Multiplayer'); } },
         { label: 'Items', icon: '🎒', run: function () { page('Items'); } },
         { label: 'Mods', icon: '⚙', run: function () { page('Home'); } },
-        { label: 'Settings', icon: '🔧', run: function () { later(function () { O().goTo(SETTINGS); }); } }
+        { label: 'Settings', icon: '🔧', run: function () { if (M.gameui && M.gameui.openOptions) M.gameui.openOptions(); else later(function () { O().goTo(SETTINGS); }); } }
       ];
 
       function select(i) {
