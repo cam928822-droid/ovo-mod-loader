@@ -152,3 +152,9 @@
 **Files:** all `mods/*.js` names, descriptions and labels; `README.md`, `HOW-TO-USE.md`, `CHANGELOG.md`.
 - [ ] One style: Title Case names; descriptions as one sentence in the present tense; setting labels with units.
 - [ ] Verify with `node --check` and a load test with 0 errors.
+
+### Task 14: Runtime hooks survive the host re-building them from source (bug found by Tasks 8 and 10)
+**Files:** `src/ovo-api.js` (`hook()`).
+- [ ] Repro: install OvO Client before the host's mod loader (hooks.js). The host turns `rt.doChangeLayout` back into source text and evals it, so our wrapper's closure variables (`rt`, `origChange`, `pendingRestart`) are lost. Every level change then throws "rt is not defined".
+- [ ] Fix: wrappers for `tick`, `drawGL`/`draw` and `doChangeLayout` must refer only to `this`, `arguments` and one global hook object (e.g. `window.__ovoClientHooks = {origTick, origDraw:{}, origChange, before, after, beforeDraw, onChange(from,to)}`). A copy rebuilt from source text then behaves the same.
+- [ ] Live check: in a fresh page, rebuild each wrapper from its own source with `rt.doChangeLayout = (0,eval)('(' + rt.doChangeLayout.toString() + ')')` (same for tick/drawGL). Then change levels and die/restart. Expect no errors, respawn and levelStart events still firing, and tick hooks still running.
