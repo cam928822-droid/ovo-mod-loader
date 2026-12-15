@@ -115,7 +115,7 @@
     return b;
   }
   function lib() { var d = M._store.data; d.mapLib = d.mapLib || {}; return d.mapLib; }
-  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
+  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; s.maps.best = s.maps.best || {}; s.maps.won = s.maps.won || {}; s.maps.ghosts = s.maps.ghosts || {}; return s.maps; }
   /** Clean copy of a map for saving/sharing (only the fields a map needs). */
   function clean(def) {
     var r = function (n) { return Math.round(n); };
@@ -135,15 +135,47 @@
       if (Array.isArray(p.path)) o.path = p.path.filter(function (q) { return q && n(q.x) && n(q.y); }).map(function (q) { return { x: r(q.x), y: r(q.y) }; });
       return o;
     }
-    return {
+    var out = {
       v: 2, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
       pieces: (def.pieces || []).filter(function (p) { return p && M.mapParts.isPiece(p.t); }).map(piece),
       goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
       gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
       coins: (def.coins || []).map(function (c) { return { x: r(c.x), y: r(c.y) }; }),
       checkpoints: (def.checkpoints || []).map(function (c) { return { x: r(c.x), y: r(c.y), w: r(c.w || 64) }; })
-    };
+    }, g = cleanGhost(def.ghost);
+    if (g) out.ghost = g;
+    return out;
   }
+
+  // --- ghost data: { hz:15, t:finishSeconds|null, d:[x0,y0,dx,dy,...] } (map-local integer centre positions) ---
+  var GHZ = 15, GCAP = 4500;
+  /** Validated copy of ghost data, or null when it isn't usable. */
+  function cleanGhost(g) {
+    if (!g || typeof g !== 'object' || !Array.isArray(g.d)) return null;
+    var d = [], len = Math.min(g.d.length, GCAP * 2);
+    len -= len % 2;
+    for (var i = 0; i < len; i++) {
+      var v = g.d[i];
+      if (typeof v !== 'number' || !isFinite(v)) return null;
+      d.push(Math.max(-1000000, Math.min(1000000, Math.round(v))));
+    }
+    if (d.length < 2) return null;
+    return { hz: GHZ, t: typeof g.t === 'number' && isFinite(g.t) && g.t >= 0 ? Math.round(g.t * 100) / 100 : null, d: d };
+  }
+  /** Absolute [x0,y0,x1,y1,...] positions from delta data. */
+  function ghostAbs(g) {
+    if (!g) return null;
+    var a = [], x = 0, y = 0;
+    for (var i = 0; i + 1 < g.d.length; i += 2) { x += g.d[i]; y += g.d[i + 1]; a.push(x, y); }
+    return a;
+  }
+  function ghostFromPts(pts, t) {
+    var d = [], px = 0, py = 0;
+    for (var i = 0; i < pts.length; i += 2) { d.push(pts[i] - px, pts[i + 1] - py); px = pts[i]; py = pts[i + 1]; }
+    return { hz: GHZ, t: t, d: d };
+  }
+  function ghostKey(def) { return def.id || ('custom:' + def.name); }
+  function getGhost(key) { var s = store(); return s.ghosts && s.ghosts[key] ? cleanGhost(s.ghosts[key]) : null; }
 
   // --- runtime ------------------------------------------------------------------------
   var active = null, hudEl = null;
@@ -247,7 +279,9 @@
   function play(def, opts) {
     var o = O();
     M.maps.editor && M.maps.editor.close && M.maps.editor.close(true);
-    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), coins: (def.coins || []).map(function (c) { return { x: c.x, y: c.y, got: false }; }), popSeen: {}, popIn: {}, maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
+    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), coins: (def.coins || []).map(function (c) { return { x: c.x, y: c.y, got: false }; }), popSeen: {}, popIn: {}, maxH: 0, won: false, origin: null, test: !!(opts && opts.test), gt: 0, rec: null, manual: false, playGhost: null };
+    startRecording(false);
+    loadPlayGhost();
     ensureHud();
     if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
     M.notify(def.name, def.goal ? 'Reach the flag!' : 'No goal set: just explore', 'info');
@@ -263,6 +297,7 @@
   M.on('levelStart', function (name) {
     if (!active) return;
     if (name !== HOST) { stop(false); return; }
+    active.origin = null; // stale until build() has staged the map again
     setTimeout(build, 60);
   });
 
@@ -272,6 +307,7 @@
     var ox = active.origin.x, oy = active.origin.y, lx = p.x - ox, ly = p.y + p.height / 2 - oy;
     active.maxH = Math.max(active.maxH, -ly);
     var d = active.map;
+    recordTick(p.x - ox, p.y - oy);
     if (o.onFloor()) {
       (d.checkpoints || []).forEach(function (c, i) {
         if (Math.abs(ly - c.y) < 8 && lx > c.x - 4 && lx < c.x + (c.w || 64) + 4 && (!active.checkpoint || active.checkpoint.i !== i)) {
@@ -287,13 +323,14 @@
       if (!c.got && Math.abs(lx - c.x) < 36 && Math.abs(ly - p.height / 2 - c.y) < 46) { c.got = true; F().burst(ox + c.x, oy + c.y, { count: 14, colors: ['#ffd166', '#fff', '#ffb703'], speed: 180, gravity: 0, life: 0.5 }); F().sfx.coin(); }
     });
     tickPopups(lx, ly);
-    if (d.goal && !active.won && Math.abs(lx - d.goal.x) < 70 && Math.abs(ly - d.goal.y) < 90) {
+    if (d.goal && !active.won && Math.abs(lx - d.goal.x) <= 50 && ly >= d.goal.y - 200 && ly - p.height <= d.goal.y + 20) {
       active.won = true;
       var t = (performance.now() - active.t0) / 1000, s = store(), key = active.id || ('custom:' + d.name), prev = s.best[key];
       if (!active.test && (!prev || t < prev)) s.best[key] = t;
       s.won[key] = true; M._save();
       F().sfx.win(); F().shake(6);
       for (var k = 0; k < 6; k++) (function (k) { setTimeout(function () { F().burst(innerWidth * (0.2 + Math.random() * 0.6), innerHeight * (0.2 + Math.random() * 0.3), { screen: true, count: 70, color: 'rainbow', speed: 330, gravity: 160, drag: 1.2, life: 1.3 }); }, k * 250); })(k);
+      finishRecording(key);
       M.notify(d.name, 'Finished in ' + t.toFixed(2) + 's' + (!active.test && (!prev || t < prev) ? ' · NEW BEST' : ''), 'on');
     }
     if (active.bounds && ly > active.bounds.maxY + 900) {
@@ -301,6 +338,81 @@
       o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
       var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
     }
+  }
+
+  // --- ghost recording and playback ------------------------------------------------------
+  function loadPlayGhost() {
+    var g = getGhost(ghostKey(active.map)) || cleanGhost(active.map.ghost);
+    active.playGhost = g ? { abs: ghostAbs(g), t: g.t } : null;
+  }
+  /** Starts a recording on game time. Manual ones are always saved when they stop. */
+  function startRecording(manual) {
+    if (!active) return;
+    active.manual = !!manual;
+    active.rec = (manual || !active.test) ? { pts: [], manual: !!manual } : null;
+  }
+  /** Called every tick while the map is staged: advances game time and samples at 15 Hz. */
+  function recordTick(cx, cy) {
+    var rt = O().rt(), dt = rt && rt.dt > 0 ? Math.min(rt.dt, 0.1) : 0;
+    if (!active.won) active.gt += dt;
+    var r = active.rec; if (!r || active.won) return;
+    while (r.pts.length / 2 <= active.gt * GHZ && r.pts.length < GCAP * 2) r.pts.push(Math.round(cx), Math.round(cy));
+  }
+  function saveGhost(key, rec, t) {
+    if (!rec || rec.pts.length < 2) return;
+    store().ghosts[key] = ghostFromPts(rec.pts, t === null ? null : Math.round(t * 100) / 100);
+    M._save();
+  }
+  function finishRecording(key) {
+    var r = active.rec; if (!r) return;
+    var t = active.gt, old = getGhost(key);
+    if (r.manual || !old || old.t === null || t < old.t) saveGhost(key, r, t);
+    active.rec = null;
+  }
+  function toggleRecord() {
+    if (!active) { M.notify('Ghost', 'Start a map first', 'error'); return false; }
+    var key = ghostKey(active.map);
+    if (active.rec && active.rec.manual) {
+      saveGhost(key, active.rec, active.won ? active.gt : null);
+      M.notify('Ghost', 'Ghost saved (' + Math.round(active.rec.pts.length / 2) + ' samples)', 'on');
+      active.rec = null; active.manual = false;
+      return false;
+    }
+    // restart the map from the start with a fresh timer
+    active.checkpoint = null; active.won = false; active.gt = 0; active.t0 = performance.now(); active.maxH = 0;
+    active.gems.forEach(function (g) { g.got = false; }); active.coins.forEach(function (c) { c.got = false; });
+    active.popSeen = {}; active.popIn = {};
+    startRecording(true);
+    active.origin = null;
+    var o = O(); if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
+    M.notify('Ghost', 'Recording from the start', 'info');
+    return true;
+  }
+  function drawGhost(g, L) {
+    var pg = active.playGhost;
+    if (!pg || !M.isEnabled('map-ghost')) return;
+    var a = pg.abs, n = a.length / 2, f = active.gt * GHZ, i = Math.floor(f);
+    if (i >= n || i < 0) return;
+    var x = a[i * 2], y = a[i * 2 + 1], vx = 0;
+    if (i + 1 < n) {
+      var nx = a[i * 2 + 2], ny = a[i * 2 + 3];
+      if (Math.abs(nx - x) < 400 && Math.abs(ny - y) < 400) { var k = f - i; vx = (nx - x) * GHZ; x += (nx - x) * k; y += (ny - y) * k; }
+    }
+    var o = O(), s = o.toScreen(L, active.origin.x + x, active.origin.y + y); if (!s) return;
+    var sc = viewScale(o, L, active.origin.x + x, active.origin.y + y);
+    var swing = Math.sin(active.gt * 14) * Math.min(1, Math.abs(vx) / 200) * 9 * sc, u = 10 * sc;
+    g.save();
+    g.globalAlpha = 0.4; g.strokeStyle = g.fillStyle = M.getSetting('map-ghost', 'color') || '#22d3ee';
+    g.lineWidth = 3 * sc; g.lineCap = 'round';
+    g.beginPath(); g.arc(s.x, s.y - 2.2 * u, 1.1 * u, 0, 6.283); g.fill();
+    g.beginPath();
+    g.moveTo(s.x, s.y - 1.1 * u); g.lineTo(s.x, s.y + 0.9 * u);               // body
+    g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x - swing, s.y + 2.3 * u);       // legs
+    g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x + swing, s.y + 2.3 * u);
+    g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x + swing * 0.8, s.y + 0.6 * u); // arms
+    g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x - swing * 0.8, s.y + 0.6 * u);
+    g.stroke();
+    g.restore();
   }
 
   // --- pop-up areas: a banner at the top centre when the player enters a pop-up box ---
@@ -355,7 +467,7 @@
       '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
       '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
       '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.coins.length ? ' · 🪙 ' + active.coins.filter(function (c) { return c.got; }).length + '/' + active.coins.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
-      (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
+      (active.rec && active.rec.manual ? ' · <b style="color:#ff4d6d">⏺ REC</b>' : '') + (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
   /** Screen pixels per game pixel at a layer point. */
@@ -408,6 +520,7 @@
   O().onDraw(function (g, info) {
     if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
     drawMarkers(g, info.player.layer, active.origin, active.map, active);
+    drawGhost(g, info.player.layer);
     renderHud();
   }, 1);
   window.addEventListener('keydown', function (e) {
@@ -424,7 +537,12 @@
     save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
     remove: function (id) { delete lib()[id]; M._save(); },
     best: function (key) { return store().best[key]; },
-    toCode: function (def) { return M.codec.encode('map', clean(def)); },
+    toCode: function (def) {
+      var c = clean(def), g = getGhost(ghostKey(def));
+      if (g) c.ghost = g;
+      return M.codec.encode('map', c);
+    },
+    ghost: { recording: function () { return !!(active && active.rec && active.rec.manual); }, toggleRecord: toggleRecord, get: getGhost },
     fromCode: function (code) {
       var r = M.codec.decode(code);
       if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
@@ -442,6 +560,18 @@
       description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
       onRun: function () { play(m); }
     });
+  });
+
+  M.register({
+    id: 'map-ghost', name: 'Map Ghost', category: CAT, enabledByDefault: true,
+    description: 'Shows a see-through runner replaying your saved ghost (or the one in an imported map) while you play a map.',
+    settings: { color: { type: 'color', label: 'Colour', default: '#22d3ee' } },
+    onEnable: function () {}
+  });
+  M.register({
+    id: 'map-ghost-rec', name: 'Record Ghost', category: CAT, kind: 'action', keybind: 'F8',
+    description: 'Restart the map and record a ghost run from the start. Press again (or finish) to stop and save it as the ghost.',
+    onRun: function (ctx) { if (!active) return ctx.notify('No map running', 'error'); toggleRecord(); }
   });
 
   M.register({
