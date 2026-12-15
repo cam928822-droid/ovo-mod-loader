@@ -413,7 +413,7 @@
     function S(x, y) { return o.toScreen(L, ox + x, oy + y); }
     function R(b) { var a = S(b.x1, b.y1), c = S(b.x2, b.y2); return a && c ? { x: a.x, y: a.y, w: c.x - a.x, h: c.y - a.y } : null; }
     function boxOf(x, y, w, h) { return { x1: x, y1: y, x2: x + w, y2: y + h }; }
-    function label(text, x, y, color, align) { g.font = '700 11px system-ui,sans-serif'; g.textAlign = align || 'center'; g.lineWidth = 3; g.strokeStyle = '#fff'; g.strokeText(text, x, y); g.fillStyle = color || '#fff'; g.fillText(text, x, y); }
+    function label(text, x, y, color, align) { g.font = '700 11px system-ui,sans-serif'; g.textAlign = align || 'center'; g.lineWidth = 3; g.strokeStyle = '#fff'; g.strokeText(text, x, y); g.fillStyle = color || '#000'; g.fillText(text, x, y); }
     var tl = o.toLayer(L, 0, 0), br = o.toLayer(L, info.width, info.height);
     if (tl && br) {
       var step = ed.grid; while (step * z < 12) step *= 2;
@@ -448,7 +448,8 @@
         var txt = String(pc.text || ''); if (txt.length > 28) txt = txt.slice(0, 27) + '…';
         label('💬 ' + txt, r.x + 6, r.y + 15, '#000', 'left');
       } else if (pc.t === 'sign') { g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeRect(r.x, r.y, r.w, r.h); g.setLineDash([]); }
-      else if (pc.t === 'portal') label('#' + (pc.id != null ? pc.id : '?') + (typeof pc.link === 'number' ? ' → ' + pc.link : ''), r.x + r.w / 2, r.y - 5, ed.portalA === pc.id ? '#000' : '#000');
+      else if (pc.t === 'portal') label('#' + (pc.id != null ? pc.id : '?') + (typeof pc.link === 'number' ? ' → ' + pc.link : ''), r.x + r.w / 2, r.y - 5, '#000');
+      if (pc.t === 'portal' && ed.portalA === pc.id) { g.strokeStyle = '#000'; g.lineWidth = 4; g.setLineDash([6, 4]); g.strokeRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12); g.setLineDash([]); label('A', r.x + r.w / 2, r.y - 18, '#000'); }
       else if (pc.t === 'solidmove') drawPath(pc, ed.path === i || (ed.sel && ed.sel.kind === 'piece' && ed.sel.i === i));
     });
     // selection
@@ -486,7 +487,7 @@
     }
     if (!dr && ed.hover && ed.path == null) {
       var plan = P().get(ed.tool) && P().get(ed.tool).kind === 'click' ? planClick(ed.tool, ed.hover) : null;
-      if (plan && plan.kind === 'piece') { var hr = R(P().box(plan.pc)); if (hr) { g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(hr.x, hr.y, hr.w, hr.h); } }
+      if (plan && plan.kind === 'piece') { var hr = R(P().box(plan.pc)); if (hr) { g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(hr.x, hr.y, hr.w, hr.h); g.strokeStyle = '#000'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(hr.x, hr.y, hr.w, hr.h); g.setLineDash([]); } }
       else if (plan) {
         var hp = plan.kind === 'checkpoint' ? S(plan.c.x + plan.c.w / 2, plan.c.y) : S(plan.x, plan.y);
         if (hp) { g.globalAlpha = 0.5; g.fillStyle = '#fff'; g.beginPath(); g.arc(hp.x, hp.y, 6, 0, 6.283); g.fill(); g.globalAlpha = 1; }

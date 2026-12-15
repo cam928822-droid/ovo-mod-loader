@@ -119,12 +119,13 @@
         var sig = ctx.get('layout') + ctx.get('space') + ctx.get('size');
         if (sig !== built) { built = sig; build(); }
         var col = ctx.get('color');
+        var m = /^#?([0-9a-f]{6})$/i.exec(col || ''), lum = m ? (parseInt(m[1].slice(0, 2), 16) * 0.299 + parseInt(m[1].slice(2, 4), 16) * 0.587 + parseInt(m[1].slice(4), 16) * 0.114) : 0, ptxt = lum > 150 ? '#000' : '#fff';
         Object.keys(keys).forEach(function (code) {
           var on = !!O().keys[code];
           keys[code].forEach(function (el) {
             el.style.background = on ? col : '#fff';
             el.style.transform = on ? 'scale(.94)' : 'none';
-            el.style.color = on ? '#fff' : '#000';
+            el.style.color = on ? ptxt : '#000';
           });
         });
       });

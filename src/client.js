@@ -73,7 +73,7 @@
     'Fixed: sliders, text boxes and mouse-wheel scrolling in the menu.'
   ];
   var DEFAULTS = {
-    theme: 'bw', accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
+    accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
     animations: true, toasts: true, toastPos: 'bottom-right', hudScale: 1, hudOpacity: 0.62, hudRadius: 10,
     // Keep OvO Mod Hub's own menu visible when we were added as one of its custom mods,
     // so you can still open its custom mods tab.
@@ -259,7 +259,7 @@
     '.listrow .grow{flex:1;min-width:0}',
     '.listrow b{display:block;font-size:13px}',
     '.listrow small{color:var(--dim);font-size:11px}',
-    /* ---- OvO black & white theme (default). Remove the "bw" class on .root for the Classic look. ---- */
+    /* ---- OvO black & white theme (the only theme) ---- */
     '.root.bw{--a:#000;--a2:#000;--bg:#fff;--panel:#fff;--panel2:#000;--line:#000;--text:#000;--muted:#333;--dim:#666;font-weight:700}',
     '.root.bw *{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-shadow:none!important}',
     '.root.bw .backdrop{background:rgba(255,255,255,var(--dimv,.5));backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
@@ -377,7 +377,7 @@
     host = h('div', { id: 'ovo-client-host', 'data-ovo-ui': '' });
     var shadow = host.attachShadow({ mode: 'open' });
     shadow.appendChild(h('style', { text: CSS }));
-    root = h('div', { class: 'root' });
+    root = h('div', { class: 'root bw' });
     shadow.appendChild(root);
 
     var backdrop = h('div', { class: 'backdrop', onclick: function () { setOpen(false); } });
@@ -509,22 +509,17 @@
 
   function applyTheme() {
     if (!root) return;
-    var bw = cfg('theme') !== 'classic';
-    root.classList.toggle('bw', bw);
-    if (bw) { root.style.removeProperty('--a'); root.style.removeProperty('--a2'); }
-    else { root.style.setProperty('--a', cfg('accent')); root.style.setProperty('--a2', cfg('accent2')); }
     root.style.setProperty('--scale', cfg('guiScale'));
     root.style.setProperty('--dimv', cfg('dim'));
     root.classList.toggle('blur', !!cfg('blur'));
     root.classList.toggle('noanim', !cfg('animations'));
     toastsEl.className = 'toasts ' + cfg('toastPos');
     var hud = M.hudLayer();
-    hud.style.setProperty('--ovo-accent', bw ? '#000' : cfg('accent'));
-    hud.style.setProperty('--ovo-accent2', bw ? '#000' : cfg('accent2'));
-    hud.style.setProperty('--ovo-hud-text', bw ? '#000' : '#eef1ff');
-    hud.classList.toggle('ovo-classic', !bw);
+    hud.style.setProperty('--ovo-accent', '#000');
+    hud.style.setProperty('--ovo-accent2', '#000');
+    hud.style.setProperty('--ovo-hud-text', '#000');
     hud.style.setProperty('--ovo-hud-scale', cfg('hudScale'));
-    hud.style.setProperty('--ovo-hud-bg', bw ? 'rgba(255,255,255,' + Math.max(0.85, cfg('hudOpacity')) + ')' : 'rgba(12,14,22,' + cfg('hudOpacity') + ')');
+    hud.style.setProperty('--ovo-hud-bg', 'rgba(255,255,255,' + Math.max(0.85, cfg('hudOpacity')) + ')');
     hud.style.setProperty('--ovo-hud-radius', cfg('hudRadius') + 'px');
     if (fab) fab.querySelector('.k').textContent = keyName(cfg('menuKey'));
     var foot = root.querySelector('.foot b');
@@ -1022,14 +1017,8 @@
 
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'Theme' }),
-      h('div', { class: 'seg' }, [['bw', 'Black & White'], ['classic', 'Classic']].map(function (t) {
-        return h('button', { class: cfg('theme') === t[0] ? 'on' : '', text: t[1], onclick: function () { setCfg('theme', t[0]); render(); } });
-      })),
-      cfg('theme') === 'classic' ? cColor('Accent color', 'accent') : null,
-      cfg('theme') === 'classic' ? cColor('Second accent', 'accent2') : null,
       cSlider('Menu size', 'guiScale', 0.75, 1.25, 0.05, '×'),
       cSlider('Background dim', 'dim', 0, 0.85, 0.05),
-      cfg('theme') === 'classic' ? cRow('Glass blur', 'Frosted-glass background', cSw('blur')) : null,
       cRow('Animations', '', cSw('animations'))
     ]));
 

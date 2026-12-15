@@ -610,6 +610,7 @@
   // ---------------------------------------------------------------------------
   // Shared look: the OvO black & white theme (M.ui). Every standalone DOM UI uses these tokens/classes.
   // ---------------------------------------------------------------------------
+  // NOTE: these constants are mirrored inline in the standalone UIs (home, items, editor, multiplayer, HUD); a full refactor to read from here is deferred.
   var theme = {
     bg: '#fff', fg: '#000', grey: '#666', line: '#000',
     border: 3, borderThick: 5, radius: 3,
