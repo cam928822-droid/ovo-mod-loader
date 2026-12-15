@@ -160,6 +160,47 @@
       else if (tex !== 'collider') inst.visible = false;
     });
   }
+  var movers = [];
+  /** Registers a moving block: it starts at its own x,y and walks the path offsets (loop or bounce). */
+  function addMover(inst, pc) {
+    var path = (pc.path || []).filter(function (q) { return q && isFinite(q.x) && isFinite(q.y); });
+    if (!path.length) return;
+    var sx = inst.x, sy = inst.y, pts = [{ x: sx, y: sy }];
+    path.forEach(function (q) { pts.push({ x: sx + q.x, y: sy + q.y }); });
+    movers.push({
+      inst: inst, pts: pts, i: 0, dir: 1, wait: 0,
+      speed: pc.s > 0 ? pc.s : 120, loop: pc.mode === 'loop', pause: pc.pause >= 0 ? pc.pause : 0.5
+    });
+  }
+  function stepMover(m, dt) {
+    var pts = m.pts, left = dt, guard = 0;
+    while (left > 0 && guard++ < 16) {
+      if (m.wait > 0) { var w = Math.min(m.wait, left); m.wait -= w; left -= w; if (m.wait > 0) break; continue; }
+      var next = m.i + m.dir;
+      if (m.loop) next = (m.i + 1) % pts.length;
+      var a = pts[m.i], b = pts[next], dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+      var cx = m.inst.x - a.x, cy = m.inst.y - a.y, done = Math.sqrt(cx * cx + cy * cy), remain = len - done;
+      var move = m.speed * left;
+      if (move < remain) {
+        var f = (done + move) / (len || 1);
+        m.inst.x = a.x + dx * f; m.inst.y = a.y + dy * f; m.inst.set_bbox_changed();
+        break;
+      }
+      m.inst.x = b.x; m.inst.y = b.y; m.inst.set_bbox_changed();
+      left -= m.speed > 0 ? remain / m.speed : left;
+      m.i = next;
+      if (!m.loop && (m.i === pts.length - 1 || m.i === 0)) m.dir = m.i === 0 ? 1 : -1;
+      m.wait = m.pause;
+    }
+  }
+  function tickMovers(rt) {
+    if (!movers.length || !active) return;
+    var o = O(), dt = rt && rt.dt > 0 ? Math.min(rt.dt, 0.1) : 0;
+    if (!dt) return;
+    movers = movers.filter(function (m) { return o.alive(m.inst); });
+    movers.forEach(function (m) { stepMover(m, dt); });
+  }
+
   /**
    * Clears the host level, enlarges it to fit `def`, spawns its pieces.
    * Returns the origin (where map coordinate 0,0 is in the level). Used by the player and the editor.
@@ -178,10 +219,12 @@
     }
     L.unbounded_scrolling = true;
     clearLevel(p);
+    movers = [];
     var made = [];
     (def.pieces || []).forEach(function (pc) {
       var inst = M.mapParts.spawn(pc, origin, opts);
       if (inst) made.push(inst);
+      if (inst && pc.t === 'solidmove' && !fixed && !(opts && opts.editing)) addMover(inst, pc);
     });
     return { origin: origin, made: made, bounds: b };
   }
@@ -212,7 +255,7 @@
   function stop(restart) {
     if (active) restoreLayout();
     var wasTest = active && active.test;
-    active = null; if (hudEl) hudEl.style.display = 'none';
+    active = null; movers = []; if (hudEl) hudEl.style.display = 'none';
     if (restart) O().restart();
     return wasTest;
   }
@@ -312,6 +355,7 @@
   }
 
   O().onAfterTick(tickMap);
+  O().onBeforeTick(tickMovers);
   O().onDraw(function (g, info) {
     if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
     drawMarkers(g, info.player.layer, active.origin, active.map, active);
