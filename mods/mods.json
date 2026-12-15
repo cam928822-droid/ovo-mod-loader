@@ -19,6 +19,7 @@
     "home.js",
     "items.js",
     "items-list.js",
+    "multiplayer.js",
     "misc.js"
   ]
 }
