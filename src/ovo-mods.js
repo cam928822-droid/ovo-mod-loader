@@ -9,7 +9,7 @@
 
   if (global.OvOMods) return; // already loaded on this page
 
-  var LOADER_VERSION = '0.3.0';
+  var LOADER_VERSION = '0.4.0';
   var STORE_KEY = 'ovoModLoader:v1';
 
   // ---------------------------------------------------------------------------

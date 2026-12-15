@@ -57,6 +57,13 @@
   }
 
   var CHANGELOG = [
+    'New OvO home screen in the OvO Client style: Play, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods, Settings.',
+    'Multiplayer: create a room, share the code, see friends live, race with a countdown, chat, and knock each other around with items.',
+    '40 items (guns, explosives, jetpack, portal gun, block placer, sword...). Hotbar: mouse wheel or Z/X to switch, click or E to use.',
+    'Map editor: every game part with its real image, moving blocks with paths, portals, gravity zones, rocket launchers, signs, pop-ups, coins, the real flag, shape tools and a settings box.',
+    'Ghost runs: race your best time, record with F8, and share ghosts inside map codes.',
+    'Cleaner menu: Home page, grouped categories, smarter search (Enter turns on the top result), settings panel with reset buttons.',
+    'Fixed: fullscreen no longer shows a small box. Fixed: level changes breaking when the Mod Hub loaded after OvO Client.',
     'Skins page: equip any OvO skin, mix parts from different skins, and add hats, accessories, a cape and an outline.',
     'Custom skins and custom maps can be shared with a simple OVOSKIN- / OVOMAP- code.',
     'Map editor: build your own maps with platforms, spikes, checkpoints, gems, start and goal, then test-play them.',

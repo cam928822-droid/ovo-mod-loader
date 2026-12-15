@@ -1,5 +1,5 @@
 /*
- * OvO Client 0.3.0 - custom mod version
+ * OvO Client 0.4.0 - custom mod version
  * https://github.com/cam928822-droid/ovo-mod-loader
  *
  * HOW TO USE (no extension needed):
@@ -25,7 +25,7 @@ try {
 
   if (global.OvOMods) return; // already loaded on this page
 
-  var LOADER_VERSION = '0.3.0';
+  var LOADER_VERSION = '0.4.0';
   var STORE_KEY = 'ovoModLoader:v1';
 
   // ---------------------------------------------------------------------------
@@ -238,7 +238,7 @@ try {
         default: d.default,
         min: d.min, max: d.max, step: d.step, unit: d.unit || '',
         options: d.options || [],
-        description: d.description || '',
+        description: d.description || d.help || d.hint || d.desc || '',
         showIf: d.showIf || null,
         onClick: d.onClick || null,
         group: d.group || ''
@@ -1004,36 +1004,84 @@ try {
   api.onAfterTick = function (fn) { after.push(fn); return function () { var i = after.indexOf(fn); if (i >= 0) after.splice(i, 1); }; };
 
   var hookedRt = null;
+  // Each evaluation of this file gets a rising number. Only the newest one writes
+  // its handler arrays / onChange into the shared hooks object, so evaluating the
+  // client twice makes the NEW copy's hooks run (the old copy goes quiet) and the
+  // old copy can never write itself back.
+  window.__ovoClientSeq = (window.__ovoClientSeq || 0) + 1;
+  var mySeq = window.__ovoClientSeq;
   function hook() {
     var rt = api.rt();
     if (!rt || hookedRt === rt || typeof rt.tick !== 'function') return !!hookedRt;
-    var orig = rt.tick;
-    rt.tick = function () {
-      for (var i = 0; i < before.length; i++) { try { before[i](rt); } catch (e) { console.error(e); } }
-      var r = orig.apply(this, arguments);
-      for (var j = 0; j < after.length; j++) { try { after[j](rt); } catch (e) { console.error(e); } }
-      return r;
-    };
+    // The host's mod loader may rebuild runtime functions from their source text
+    // (toString + eval), which drops closure variables. So every wrapper below
+    // may only use `this`, `arguments` and the one global hooks object. Each
+    // wrapper also keeps its original on itself as a fallback.
+    var H = window.__ovoClientHooks;
+    if (!H || typeof H !== 'object') H = window.__ovoClientHooks = { orig: {} };
+    if (!H.orig) H.orig = {};
+    if (!(H.ownerSeq > mySeq)) {
+      H.ownerSeq = mySeq;
+      H.before = before; H.after = after; H.beforeDraw = beforeDraw;
+      H.onChange = function (from, to) { pendingRestart = true; };
+    }
+    // A function that already carries our marker (ours, or a copy the host rebuilt
+    // from our source) is not wrapped again; its original stays in H.orig.
+    function ours(f) { try { return Function.prototype.toString.call(f).indexOf('__ovoClientHooks') >= 0; } catch (e) { return false; } }
+    // Returns true when rt[name] is (now) wrapped. Never leaves a wrapper without an original.
+    function wrap(name, make) {
+      var f = rt[name];
+      if (typeof f !== 'function') return false;
+      if (ours(f)) {
+        if (!H.orig[name] && f.__ovoOrig) H.orig[name] = f.__ovoOrig;
+        if (!H.orig[name]) { console.warn('OvO Client: ' + name + ' is hooked but its original is missing; leaving it alone'); return false; }
+        return true;
+      }
+      H.orig[name] = f;
+      var w = make();
+      w.__ovoOrig = f;
+      rt[name] = w;
+      return true;
+    }
+    wrap('tick', function () {
+      return function ovoClientTick() {
+        var H = window.__ovoClientHooks || {}, i, j, b = H.before || [], a = H.after || [];
+        for (i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.tick) || ovoClientTick.__ovoOrig;
+        var r = o ? o.apply(this, arguments) : undefined;
+        for (j = 0; j < a.length; j++) { try { a[j](this); } catch (e) { console.error(e); } }
+        return r;
+      };
+    });
     // Run "before draw" handlers between the game's logic and its rendering.
-    ['drawGL', 'draw'].forEach(function (fnName) {
-      if (typeof rt[fnName] !== 'function') return;
-      var origDraw = rt[fnName];
-      rt[fnName] = function () {
-        for (var i = 0; i < beforeDraw.length; i++) { try { beforeDraw[i](rt); } catch (e) { console.error(e); } }
-        return origDraw.apply(this, arguments);
+    wrap('drawGL', function () {
+      return function ovoClientDrawGL() {
+        var H = window.__ovoClientHooks || {}, b = H.beforeDraw || [];
+        for (var i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.drawGL) || ovoClientDrawGL.__ovoOrig;
+        return o ? o.apply(this, arguments) : undefined;
+      };
+    });
+    wrap('draw', function () {
+      return function ovoClientDraw() {
+        var H = window.__ovoClientHooks || {}, b = H.beforeDraw || [];
+        for (var i = 0; i < b.length; i++) { try { b[i](this); } catch (e) { console.error(e); } }
+        var o = (H.orig && H.orig.draw) || ovoClientDraw.__ovoOrig;
+        return o ? o.apply(this, arguments) : undefined;
       };
     });
     // Catch every level change, including OvO's own restart after a death
     // (it keeps the same player object, so watching the player isn't enough).
-    if (typeof rt.doChangeLayout === 'function') {
-      var origChange = rt.doChangeLayout;
-      rt.doChangeLayout = function (to) {
-        var from = rt.running_layout ? rt.running_layout.name : null;
-        var r = origChange.apply(this, arguments);
-        if (to && from === to.name) pendingRestart = true;
+    wrap('doChangeLayout', function () {
+      return function ovoClientChange(to) {
+        var H = window.__ovoClientHooks || {};
+        var from = this.running_layout ? this.running_layout.name : null;
+        var o = (H.orig && H.orig.doChangeLayout) || ovoClientChange.__ovoOrig;
+        var r = o ? o.apply(this, arguments) : undefined;
+        if (to && from === to.name && typeof H.onChange === 'function') H.onChange(from, to);
         return r;
       };
-    }
+    });
     hookedRt = rt;
     M.emit('ovoReady', rt);
     return true;
@@ -1346,6 +1394,40 @@ try {
   api.inputY = function () { return (api.down('ArrowDown', 'KeyS') ? 1 : 0) - (api.down('ArrowUp', 'KeyW', 'Space') ? 1 : 0); };
 
   // ---------------------------------------------------------------------------
+  // Fullscreen fix. Going fullscreen with requestFullscreen() (our Fullscreen
+  // module, the browser, F11 on some sites...) leaves C2's fullscreen_scaling
+  // at 0, so setSize lays the game out as a small fixed box. While fullscreen,
+  // use "scale outer" (3, the game's own mode) and re-run setSize; put the old
+  // value back on exit.
+  // ---------------------------------------------------------------------------
+  var fsPrevScaling = null;
+  function isFullscreen() {
+    var d = document;
+    return !!(d.fullscreenElement || d.webkitFullscreenElement || d.webkitIsFullScreen || d.mozFullScreen || d.msFullscreenElement);
+  }
+  function fsResize() {
+    var rt = api.rt();
+    if (rt && typeof rt.setSize === 'function') {
+      try { rt.setSize(global.innerWidth, global.innerHeight, true); } catch (e) { console.warn('[OvOMods] setSize failed', e); }
+    }
+  }
+  function onFullscreenChange() {
+    var rt = api.rt();
+    if (!rt) return;
+    if (isFullscreen()) {
+      if (!rt.fullscreen_scaling) { fsPrevScaling = rt.fullscreen_scaling || 0; rt.fullscreen_scaling = 3; }
+    } else if (fsPrevScaling !== null) {
+      rt.fullscreen_scaling = fsPrevScaling; fsPrevScaling = null;
+    }
+    // The browser's resize event can come before or after this one.
+    global.requestAnimationFrame(fsResize);
+    setTimeout(fsResize, 200);
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  api.isFullscreen = isFullscreen;
+
+  // ---------------------------------------------------------------------------
   // Main loop: hook when the runtime appears, watch levels, draw overlay
   // ---------------------------------------------------------------------------
   M.on('tick', function () {
@@ -1579,7 +1661,19 @@ try {
   global.__ovoClientLoaded = true;
 
   var store = M._store;
-  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Skins', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
+  // Sidebar groups. Categories that show up later (new mod files, added mods)
+  // still appear: unknown ones go under Tools.
+  var GROUPS = [
+    ['Gameplay', ['Movement', 'Player', 'World']],
+    ['Look', ['Render', 'Effects', 'HUD', 'Skins']],
+    ['Play', ['Maps', 'Challenges', 'Fun', 'Items', 'Multiplayer']],
+    ['Tools', ['Glitch', 'Misc']]
+  ];
+  var SPECIAL_PAGES = { Home: 1, All: 1, Favorites: 1, Recent: 1, Settings: 1, Keybinds: 1 };
+  // Starter row on the Home page (module ids; missing ones are skipped).
+  var STARTER = ['speed', 'noclip', 'fly', 'god-mode', 'hitboxes', 'timer', 'map-editor'];
+  // Page shortcuts in the starter row: [page, description].
+  var STARTER_PAGES = [['Skins', 'Equip any OvO skin, mix parts, add hats and capes.']];
   var ICONS = {
     Movement: '<path d="M13 4l7 8-7 8M4 12h15"/>',
     Player: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.2-4 4-6 7-6s5.8 2 7 6"/>',
@@ -1593,6 +1687,9 @@ try {
     Challenges: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/>',
     Maps: '<path d="M12 3l7 18H5zM9.5 14h5M8 18h8"/>',
     Skins: '<path d="M8 3l-5 4 3 4 2-1v11h8V10l2 1 3-4-5-4c-.6 1.7-2.1 2.8-4 2.8S8.6 4.7 8 3z"/>',
+    Items: '<path d="M4 15l7-7 3 3-7 7H4zM14 5l2-2 5 5-2 2M12.5 6.5l5 5"/>',
+    Multiplayer: '<circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.8-3.2 3-5 5.5-5s4.7 1.8 5.5 5M14.5 14.2c.6-.2 1.3-.3 2-.3 2.2 0 3.9 1.6 4.5 4.6"/>',
+    Home: '<path d="M4 11l8-6.5 8 6.5M6.5 9.5V19.5h11V9.5"/>',
     Favorites: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
     Recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     Keybinds: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
@@ -1607,6 +1704,13 @@ try {
   }
 
   var CHANGELOG = [
+    'New OvO home screen in the OvO Client style: Play, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods, Settings.',
+    'Multiplayer: create a room, share the code, see friends live, race with a countdown, chat, and knock each other around with items.',
+    '40 items (guns, explosives, jetpack, portal gun, block placer, sword...). Hotbar: mouse wheel or Z/X to switch, click or E to use.',
+    'Map editor: every game part with its real image, moving blocks with paths, portals, gravity zones, rocket launchers, signs, pop-ups, coins, the real flag, shape tools and a settings box.',
+    'Ghost runs: race your best time, record with F8, and share ghosts inside map codes.',
+    'Cleaner menu: Home page, grouped categories, smarter search (Enter turns on the top result), settings panel with reset buttons.',
+    'Fixed: fullscreen no longer shows a small box. Fixed: level changes breaking when the Mod Hub loaded after OvO Client.',
     'Skins page: equip any OvO skin, mix parts from different skins, and add hats, accessories, a cape and an outline.',
     'Custom skins and custom maps can be shared with a simple OVOSKIN- / OVOMAP- code.',
     'Map editor: build your own maps with platforms, spikes, checkpoints, gems, start and goal, then test-play them.',
@@ -1653,12 +1757,14 @@ try {
     '.logo{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,var(--a),var(--a2));color:#fff;font-weight:900;font-size:13px;letter-spacing:-.5px;box-shadow:0 6px 20px -6px var(--a)}',
     '.brand b{display:block;font-size:15px;letter-spacing:.02em;background:linear-gradient(90deg,#fff,#c9cdf5);-webkit-background-clip:text;background-clip:text;color:transparent}',
     '.brand small{display:block;color:var(--dim);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}',
-    '.navlbl{color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:8px 10px 4px;flex:none}',
-    '.nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--muted);padding:7px 10px;flex:none;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}',
+    '.navlbl{color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:10px 10px 3px;flex:none}',
+    '.navs{display:flex;flex-direction:column;flex:none}',
+    '.nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--muted);padding:6px 10px;flex:none;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}',
     '.nav:hover{background:var(--panel2);color:var(--text)}',
     '.nav.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a) 26%,transparent),transparent);color:#fff}',
     '.nav.on:before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--a);box-shadow:0 0 12px var(--a)}',
     '.nav .cnt{margin-left:auto;font-size:11px;color:var(--dim);font-weight:700;background:var(--panel);border-radius:999px;padding:1px 7px;min-width:22px;text-align:center}',
+    '.nav .cnt:empty{display:none}',
     '.nav.on .cnt{color:#fff;background:color-mix(in srgb,var(--a) 45%,transparent)}',
     '.side .grow{flex:1;min-height:8px}',
     '.foot{color:var(--dim);font-size:11px;padding:10px 10px 0;line-height:1.5}',
@@ -1674,19 +1780,27 @@ try {
     '.chip.on{border-color:transparent;background:color-mix(in srgb,var(--a) 30%,transparent);color:#fff}',
     '.iconbtn{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer;flex:none}',
     '.iconbtn:hover{color:#fff;background:var(--panel2)}',
-    '.body{flex:1;display:grid;grid-template-columns:1fr 0px;min-height:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1)}',
-    '.body.detail{grid-template-columns:1fr 330px}',
+    '.body{flex:1;display:flex;position:relative;min-height:0;overflow:hidden}',
+    '.body>.grid,.body>.page{flex:1;min-width:0}',
     '.grid{overflow:auto;padding:4px 18px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start}',
     '.grid.list{grid-template-columns:1fr}',
     '.grid::-webkit-scrollbar,.detail-pane::-webkit-scrollbar,.page::-webkit-scrollbar{width:8px}',
     '.grid::-webkit-scrollbar-thumb,.detail-pane::-webkit-scrollbar-thumb,.page::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}',
-    '.card{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 13px 11px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:96px;outline:none}',
+    '.card{position:relative;display:flex;flex-direction:column;gap:5px;padding:12px 13px 10px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:82px;outline:none}',
     '.card:hover,.card:focus-visible{background:var(--panel2);transform:translateY(-1px);border-color:rgba(255,255,255,.14)}',
     '.card.sel{border-color:color-mix(in srgb,var(--a) 70%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 40%,transparent) inset}',
     '.card.en{background:linear-gradient(160deg,color-mix(in srgb,var(--a) 20%,transparent),color-mix(in srgb,var(--a2) 6%,transparent) 70%);border-color:color-mix(in srgb,var(--a) 45%,transparent)}',
     '.card .hd{display:flex;align-items:center;gap:8px}',
     '.card .nm{font-weight:700;font-size:13.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.card .ds{flex:none;color:var(--muted);font-size:12px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+    '.card .ds{flex:none;color:var(--muted);font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.gear{display:grid;place-items:center;border:0;background:none;color:var(--dim);cursor:pointer;width:24px;height:24px;padding:0;border-radius:7px;margin-left:auto;flex:none}',
+    '.gear:hover{color:#fff;background:var(--panel2)}',
+    '.card .match{font-size:11px;color:var(--a2);font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
+    '.card.link .ds{white-space:normal}',
+    '.gsec{grid-column:1/-1;display:flex;align-items:baseline;gap:8px;padding:8px 2px 0;color:var(--dim);font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}',
+    '.gsec:first-child{padding-top:0}',
+    '.gsec span{letter-spacing:0;text-transform:none;font-weight:550;font-size:11.5px}',
+    '.ghint{grid-column:1/-1;color:var(--dim);font-size:12px;padding:2px 2px 4px}',
     '.card .hd,.card .ft{flex:none}',
     '.card .ft{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:2px}',
     '.kbd{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;font-weight:700;color:var(--muted);background:rgba(255,255,255,.06);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px}',
@@ -1702,7 +1816,12 @@ try {
     '.run:active{transform:scale(.96)}',
     '.empty{grid-column:1/-1;color:var(--muted);text-align:center;padding:50px 10px;line-height:1.6}',
     /* detail pane */
-    '.detail-pane{overflow:auto;border-left:1px solid var(--line);background:rgba(255,255,255,.02);min-width:0}',
+    '.detail-pane{position:absolute;top:0;right:0;bottom:0;z-index:3;width:min(360px,100%);overflow:auto;border-left:1px solid var(--line);background:rgba(16,18,29,.97);box-shadow:-24px 0 48px -12px rgba(0,0,0,.55);transform:translateX(105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s}',
+    '.detail-pane.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s}',
+    '.rst{border:0;background:none;color:var(--dim);font-size:14px;line-height:1;width:22px;height:22px;border-radius:6px;cursor:pointer;flex:none;opacity:.3;padding:0}',
+    '.rst.dirty{opacity:1;color:var(--a2)}',
+    '.rst:hover{background:var(--panel2);color:#fff}',
+    '.unit{color:var(--dim);font-size:11.5px;font-weight:650}',
     '.dp{padding:16px 16px 22px;display:grid;gap:14px}',
     '.dp-hd{display:flex;align-items:flex-start;gap:10px}',
     '.dp-hd h3{margin:0;font-size:16px;font-weight:750}',
@@ -1712,6 +1831,9 @@ try {
     '.row{display:flex;align-items:center;gap:10px;min-height:28px}',
     '.row .lb{flex:1;min-width:0;color:#d9ddf0;font-size:12.5px;font-weight:550}',
     '.row .lb small{display:block;color:var(--dim);font-weight:500;font-size:11px;margin-top:1px}',
+    '.help{display:block;color:var(--dim);font-weight:500;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.col .top2 .grow{flex:1;min-width:0}',
+    '.col .top2{gap:8px}',
     '.col{display:grid;gap:6px}',
     '.col .top2{display:flex;align-items:center;justify-content:space-between;color:#d9ddf0;font-size:12.5px;font-weight:550}',
     '.val{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#fff;background:rgba(255,255,255,.07);border-radius:6px;padding:1px 7px}',
@@ -1807,10 +1929,10 @@ try {
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
-  var host, root, win, gridEl, bodyEl, detailEl, titleEl, subEl, searchInput, navEls = {}, toastsEl, editbar, fab, siteStyle;
+  var host, root, win, gridEl, bodyEl, detailEl, titleEl, subEl, searchInput, navEls = {}, navWrap, navSig = '', toastsEl, editbar, fab, siteStyle;
   var state = {
     open: false,
-    page: store.menu.page || 'Movement', // a category, "Settings", or "All"
+    page: 'Home', // "Home", a category, "All", "Favorites", "Recent", "Settings" or "Keybinds"
     selected: null,
     query: '',
     enabledOnly: false
@@ -1831,13 +1953,10 @@ try {
       h('div', { class: 'logo', text: 'OvO' }),
       h('div', null, [h('b', { text: 'OvO Client' }), h('small', { text: 'Mod Loader ' + M.version })])
     ]));
-    side.appendChild(h('div', { class: 'navlbl', text: 'Modules' }));
-    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
-      var b = h('button', { class: 'nav', onclick: function () { go(c); } });
-      b.innerHTML = icon(c === 'All' ? 'Bolt' : c) + '<span>' + c + '</span><span class="cnt"></span>';
-      navEls[c] = b;
-      side.appendChild(b);
-    });
+    ['Home', 'Favorites', 'Recent', 'All'].forEach(function (c) { side.appendChild(navButton(c, c === 'All' ? 'All modules' : c, c === 'All' ? 'Bolt' : c)); });
+    navWrap = h('div', { class: 'navs' });
+    side.appendChild(navWrap);
+    syncNav();
     side.appendChild(h('div', { class: 'grow' }));
     side.appendChild(h('div', { class: 'navlbl', text: 'Client' }));
     var kbBtn = h('button', { class: 'nav', onclick: function () { go('Keybinds'); } });
@@ -1859,7 +1978,14 @@ try {
     subEl = h('span', { class: 'sub' });
     var searchWrap = h('label', { class: 'search' });
     searchWrap.innerHTML = icon('Search', 16);
-    searchInput = h('input', { type: 'text', placeholder: 'Search modules…  (Ctrl+F)', oninput: function () { state.query = searchInput.value.trim().toLowerCase(); if (state.query && state.page === 'Settings') state.page = 'All'; render(); } });
+    searchInput = h('input', { type: 'text', placeholder: 'Search modules and settings…  (Ctrl+F)', oninput: function () { state.query = searchInput.value.trim().toLowerCase(); state.selected = null; render(); } });
+    // Enter turns the top result on/off (or runs it).
+    searchInput.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || !state.query) return;
+      e.preventDefault();
+      var top = searchMods(state.query)[0];
+      if (top) activate(top.m);
+    });
     searchWrap.appendChild(searchInput);
     var enChip = h('button', { class: 'chip', text: 'Enabled', title: 'Only show enabled modules', onclick: function () { state.enabledOnly = !state.enabledOnly; enChip.classList.toggle('on', state.enabledOnly); render(); } });
     var layoutChip = h('button', { class: 'chip', text: cfg('cardStyle') === 'list' ? 'List' : 'Grid', title: 'Switch between grid and list', onclick: function () { setCfg('cardStyle', cfg('cardStyle') === 'list' ? 'grid' : 'list'); layoutChip.textContent = cfg('cardStyle') === 'list' ? 'List' : 'Grid'; render(); } });
@@ -1868,6 +1994,8 @@ try {
     main.appendChild(h('div', { class: 'top' }, [h('div', null, [titleEl, subEl]), searchWrap, enChip, layoutChip, closeBtn]));
     bodyEl = h('div', { class: 'body' });
     gridEl = h('div', { class: 'grid' });
+    // Clicking empty space next to the cards closes the settings panel.
+    gridEl.addEventListener('click', function (e) { if (e.target === gridEl && state.selected) { state.selected = null; render(); } });
     detailEl = h('div', { class: 'detail-pane' });
     bodyEl.appendChild(gridEl);
     bodyEl.appendChild(detailEl);
@@ -1907,6 +2035,43 @@ try {
     go(state.page, true);
   }
 
+  function navButton(page, label, ic) {
+    var b = h('button', { class: 'nav' + (state.page === page ? ' on' : ''), onclick: function () { go(page); } });
+    b.innerHTML = icon(ICONS[ic] ? ic : 'Bolt') + '<span>' + escapeHtml(label) + '</span><span class="cnt"></span>';
+    navEls[page] = b;
+    return b;
+  }
+
+  /** Every category that has modules or a page panel, in sidebar order. */
+  function categories() {
+    var seen = {};
+    M.list().forEach(function (m) { if (m.category) seen[m.category] = 1; });
+    Object.keys(extras).forEach(function (p) { if (!SPECIAL_PAGES[p]) seen[p] = 1; });
+    var out = [], known = {};
+    GROUPS.forEach(function (g) {
+      var cats = g[1].filter(function (c) { known[c] = 1; return seen[c]; });
+      if (g[0] === 'Tools') cats = cats.concat(Object.keys(seen).filter(function (c) { return !known[c]; }).sort());
+      if (cats.length) out.push([g[0], cats]);
+    });
+    return out;
+  }
+  function categoryList() { var out = []; categories().forEach(function (g) { out = out.concat(g[1]); }); return out; }
+
+  /** Rebuild the grouped category list when categories come or go. */
+  function syncNav() {
+    if (!navWrap) return;
+    var groups = categories();
+    var sig = JSON.stringify(groups);
+    if (sig === navSig) return;
+    navSig = sig;
+    Object.keys(navEls).forEach(function (k) { if (navEls[k].parentNode === navWrap) delete navEls[k]; });
+    navWrap.textContent = '';
+    groups.forEach(function (g) {
+      navWrap.appendChild(h('div', { class: 'navlbl', text: g[0] }));
+      g[1].forEach(function (c) { navWrap.appendChild(navButton(c, c, c)); });
+    });
+  }
+
   function applyTheme() {
     if (!root) return;
     root.style.setProperty('--a', cfg('accent'));
@@ -1935,22 +2100,24 @@ try {
   // ---------------------------------------------------------------------------
   // Open / close / navigation
   // ---------------------------------------------------------------------------
-  function setOpen(open) {
+  /** Open (on the Home page, or on `page`) or close the menu. */
+  function setOpen(open, page) {
+    if (!root) return;
+    var wasOpen = state.open;
     state.open = open;
     root.classList.toggle('open', open);
     M.pauseKeybinds(open);
-    if (open) { render(); setTimeout(function () { if (!state.selected) searchInput.focus(); }, 60); }
-    else if (host.shadowRoot.activeElement) host.shadowRoot.activeElement.blur();
+    if (open) {
+      if (!wasOpen || page) go(page || 'Home');
+      else render();
+      setTimeout(function () { if (!state.selected) searchInput.focus(); }, 60);
+    } else if (host.shadowRoot.activeElement) host.shadowRoot.activeElement.blur();
   }
 
   function go(page, silent) {
     state.page = page;
     store.menu.page = page; M._save();
-    if (page !== 'Settings' && state.selected) {
-      var sel = M.get(state.selected);
-      if (!sel || (page !== 'All' && sel.category !== page)) state.selected = null;
-    }
-    if (page === 'Settings') state.selected = null;
+    state.selected = null;
     if (!silent) { searchInput.value = ''; state.query = ''; }
     Object.keys(navEls).forEach(function (k) { navEls[k].classList.toggle('on', k === page); });
     render();
@@ -1959,8 +2126,14 @@ try {
   // ---------------------------------------------------------------------------
   // Rendering
   // ---------------------------------------------------------------------------
-  function favs() { store.favorites = store.favorites || {}; return store.favorites; }
-  function recent() { store.recent = store.recent || []; return store.recent; }
+  function favs() {
+    var f = store.favorites;
+    // Saved as a list of ids by some setups: an array loses its keys when saved.
+    if (Array.isArray(f)) { var o = {}; f.forEach(function (id) { if (typeof id === 'string') o[id] = true; }); store.favorites = f = o; }
+    else if (!f || typeof f !== 'object') store.favorites = f = {};
+    return f;
+  }
+  function recent() { if (!Array.isArray(store.recent)) store.recent = []; return store.recent; }
   function modsFor(page) {
     var all = M.list();
     if (page === 'Recent') {
@@ -1969,19 +2142,48 @@ try {
     }
     return all.filter(function (m) {
       if (page === 'Favorites') { if (!favs()[m.id]) return false; }
-      else if (page !== 'All' && page !== 'Recent' && page !== 'Settings' && m.category !== page) return false;
-      if (state.enabledOnly && !m.enabled) return false;
-      if (state.query) {
-        var hay = (m.name + ' ' + m.description + ' ' + m.category).toLowerCase();
-        return hay.indexOf(state.query) !== -1;
-      }
-      return true;
+      else if (page !== 'All' && page !== 'Recent' && m.category !== page) return false;
+      return !(state.enabledOnly && !m.enabled);
     });
+  }
+
+  /**
+   * Search names, descriptions, setting labels and categories.
+   * Returns [{ m, score, hit }] best first; `hit` is the matching setting label.
+   */
+  function searchMods(q) {
+    var words = q.split(/\s+/).filter(Boolean);
+    var out = [];
+    M.list().forEach(function (m) {
+      if (state.enabledOnly && !m.enabled) return;
+      var name = m.name.toLowerCase(), desc = (m.description || '').toLowerCase(), score = 0, hit = '';
+      if (name.indexOf(q) === 0) score = 100;
+      else if (name.indexOf(q) !== -1) score = 80;
+      else if (m.id.indexOf(q) !== -1) score = 60;
+      else if (desc.indexOf(q) !== -1) score = 40;
+      var keys = Object.keys(m.settings), hay = name + ' ' + desc + ' ' + m.category.toLowerCase();
+      keys.forEach(function (k) {
+        var s = m.settings[k], lab = String(s.label || '').toLowerCase();
+        hay += ' ' + lab + ' ' + String(s.description || '').toLowerCase();
+        if (!hit && lab.indexOf(q) !== -1) { hit = s.label; if (score < 30) score = 30; }
+      });
+      if (!score && keys.some(function (k) { return String(m.settings[k].description || '').toLowerCase().indexOf(q) !== -1; })) score = 20;
+      if (!score && m.category.toLowerCase().indexOf(q) !== -1) score = 15;
+      if (!score && words.length > 1 && words.every(function (w) { return hay.indexOf(w) !== -1; })) score = 10;
+      if (score) out.push({ m: m, score: score, hit: score <= 30 ? hit : '' });
+    });
+    out.sort(function (a, b) { return b.score - a.score || a.m.name.localeCompare(b.m.name); });
+    return out;
+  }
+
+  /** Turn a module on/off, or run it if it is an action. */
+  function activate(m) {
+    if (m.kind === 'action') M.run(m.id); else M.toggle(m.id);
   }
 
   function updateCounts() {
     var all = M.list();
-    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
+    ['All', 'Favorites', 'Recent'].concat(categoryList()).forEach(function (c) {
       var list = c === 'All' ? all : c === 'Favorites' ? all.filter(function (m) { return favs()[m.id]; }) : c === 'Recent' ? recent() : all.filter(function (m) { return m.category === c; });
       var on = list.filter(function (m) { return m.enabled; }).length;
       var el = navEls[c] && navEls[c].querySelector('.cnt');
@@ -1991,39 +2193,87 @@ try {
 
   function render() {
     if (!root) return;
+    syncNav();
     updateCounts();
     if (!state.open) return;
-    if (state.page === 'Settings') return renderSettings();
-    if (state.page === 'Keybinds') return renderKeybinds();
-    titleEl.textContent = state.query ? 'Search' : state.page;
-    var list = modsFor(state.query ? 'All' : state.page);
+    if (!state.query) {
+      if (state.page === 'Settings') return renderSettings();
+      if (state.page === 'Keybinds') return renderKeybinds();
+    }
+    var gridTop = gridEl.scrollTop;
+    gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
+    if (bodyEl.firstChild !== gridEl) bodyEl.replaceChild(gridEl, bodyEl.firstChild);
+    gridEl.textContent = '';
+    if (state.query) renderSearch();
+    else if (state.page === 'Home') renderHome();
+    else renderPage();
+    gridEl.scrollTop = gridTop;
+    renderDetail();
+  }
+
+  function addExtras(page) {
+    (extras[page] || []).forEach(function (fn) {
+      var box = h('div', { class: 'extra-wide' });
+      try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
+      gridEl.appendChild(box);
+    });
+  }
+  function section(title, note) {
+    gridEl.appendChild(h('div', { class: 'gsec' }, [title, note ? h('span', { text: note }) : null]));
+  }
+
+  function renderSearch() {
+    titleEl.textContent = 'Search';
+    var res = searchMods(state.query);
+    subEl.textContent = '  ' + res.length + ' result' + (res.length === 1 ? '' : 's') + (res.length ? ' · Enter toggles the first' : '');
+    if (!res.length) gridEl.appendChild(h('div', { class: 'empty', html: 'Nothing matches “' + escapeHtml(state.query) + '”.' }));
+    res.forEach(function (r) { gridEl.appendChild(card(r.m, { showCat: true, hit: r.hit })); });
+  }
+
+  function renderHome() {
+    titleEl.textContent = 'Home';
+    var all = M.list(), on = all.filter(function (m) { return m.enabled; });
+    subEl.textContent = '  ' + on.length + ' of ' + all.length + ' modules on';
+    if (on.length) {
+      subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + on.length + ' off', onclick: function () { M.disableAll(); M.notify('Panic', 'All modules turned off', 'off'); render(); } }));
+    }
+    addExtras('Home');
+    var keep = function (m) { return m && !(state.enabledOnly && !m.enabled); };
+    section('Quick start');
+    STARTER.map(function (id) { return M.get(id); }).filter(keep).forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+    STARTER_PAGES.forEach(function (p) {
+      if (categoryList().indexOf(p[0]) === -1) return;
+      gridEl.appendChild(pageCard(p[0], p[1]));
+    });
+    var f = modsFor('Favorites');
+    section('Favorites', f.length ? '' : 'Click ☆ on any module to pin it here.');
+    f.forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+    var r = modsFor('Recent').slice(0, 8);
+    section('Recent', r.length ? '' : 'Modules you turn on or run show up here.');
+    r.forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+  }
+
+  function renderPage() {
+    titleEl.textContent = state.page === 'All' ? 'All modules' : state.page;
+    var list = modsFor(state.page);
     subEl.textContent = '  ' + list.length + ' module' + (list.length === 1 ? '' : 's');
     var onHere = list.filter(function (m) { return m.enabled; });
-    if (onHere.length && !state.query) {
+    if (onHere.length) {
       subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + onHere.length + ' off', onclick: function () { onHere.forEach(function (m) { M.disable(m.id, { silent: true }); }); M.notify(state.page, 'Turned ' + onHere.length + ' off', 'off'); render(); } }));
     }
-    gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
-    bodyEl.firstChild !== gridEl && bodyEl.replaceChild(gridEl, bodyEl.firstChild);
-    gridEl.textContent = '';
-    if (!state.query && extras[state.page]) {
-      extras[state.page].forEach(function (fn) {
-        var box = h('div', { class: 'extra-wide' });
-        try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
-        gridEl.appendChild(box);
-      });
-    }
-    if (!list.length) {
-      var emptyText = state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : state.enabledOnly ? 'Nothing enabled here yet.' :
+    addExtras(state.page);
+    if (!list.length && !(extras[state.page] && extras[state.page].length)) {
+      var emptyText = state.enabledOnly ? 'Nothing enabled here yet.' :
         state.page === 'Favorites' ? 'No favorites yet.<br>Click the ☆ on any module to pin it here.' : state.page === 'Recent' ? 'Modules you turn on or run show up here.' : 'No modules in this category.';
       gridEl.appendChild(h('div', { class: 'empty', html: emptyText }));
     }
-    list.forEach(function (m) { gridEl.appendChild(card(m)); });
-    renderDetail();
+    list.forEach(function (m) { gridEl.appendChild(card(m, { showCat: state.page === 'All' || state.page === 'Favorites' || state.page === 'Recent' })); });
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
-  function card(m) {
+  function card(m, opt) {
+    opt = opt || {};
     var c = h('div', { class: 'card' + (m.enabled ? ' en' : '') + (state.selected === m.id ? ' sel' : ''), tabindex: '0', 'data-id': m.id });
     var control;
     if (m.kind === 'action') {
@@ -2035,20 +2285,32 @@ try {
     var star = h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: favs()[m.id] ? 'Remove from favorites' : 'Add to favorites', text: favs()[m.id] ? '★' : '☆',
       onclick: function (e) { e.stopPropagation(); toggleFav(m.id); } });
     c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), star, control]));
-    c.appendChild(h('div', { class: 'ds', text: m.description }));
+    c.appendChild(h('div', { class: 'ds', text: m.description, title: m.description }));
     var ft = h('div', { class: 'ft' });
     if (m.keybind) ft.appendChild(h('span', { class: 'kbd', text: keyName(m.keybind) + (m.bindMode === 'hold' ? ' (hold)' : '') }));
-    if (m.kind === 'action') ft.appendChild(h('span', { class: 'tag act', text: 'Action' }));
-    var nset = Object.keys(m.settings).length;
-    if (nset) ft.appendChild(h('span', { class: 'tag', text: nset + ' setting' + (nset > 1 ? 's' : '') }));
-    if (state.page === 'All' || state.query) ft.appendChild(h('span', { class: 'tag', style: 'margin-left:auto', text: m.category }));
+    if (opt.hit) ft.appendChild(h('span', { class: 'match', text: '⚙ ' + opt.hit }));
+    else if (opt.showCat) ft.appendChild(h('span', { class: 'tag', text: m.category }));
+    if (Object.keys(m.settings).length) {
+      ft.appendChild(h('button', { class: 'gear', html: icon('Settings', 15), title: 'Settings', 'aria-label': m.name + ' settings', onclick: function (e) { e.stopPropagation(); select(m.id, true); } }));
+    }
     c.appendChild(ft);
     if (m.error) c.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
     c.addEventListener('click', function () { select(m.id); });
     c.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') select(m.id);
-      if (e.key === ' ') { e.preventDefault(); M.toggle(m.id); }
+      if (e.key === ' ') { e.preventDefault(); activate(m); }
     });
+    return c;
+  }
+
+  /** A card that opens a page (e.g. Skins) instead of a module. */
+  function pageCard(page, desc) {
+    var c = h('div', { class: 'card link', tabindex: '0' });
+    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: page }), h('button', { class: 'run', text: 'Open', onclick: function (e) { e.stopPropagation(); go(page); } })]));
+    c.appendChild(h('div', { class: 'ds', text: desc }));
+    c.appendChild(h('div', { class: 'ft' }, [h('span', { class: 'tag', text: 'Page' })]));
+    c.addEventListener('click', function () { go(page); });
+    c.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(page); });
     return c;
   }
 
@@ -2057,21 +2319,23 @@ try {
     M._save(); render();
   }
 
-  function select(id) {
-    state.selected = state.selected === id ? null : id;
+  function select(id, open) {
+    state.selected = state.selected === id && !open ? null : id;
     render();
   }
 
   function renderDetail() {
-    detailEl.textContent = '';
     var m = state.selected && M.get(state.selected);
-    bodyEl.classList.toggle('detail', !!m);
-    if (!m) return;
+    detailEl.classList.toggle('open', !!m);
+    if (!m) return; // keep the old content so the panel can slide out
+    var top = detailEl.getAttribute('data-id') === m.id ? detailEl.scrollTop : 0;
+    detailEl.setAttribute('data-id', m.id);
+    detailEl.textContent = '';
     var dp = h('div', { class: 'dp' });
     var ctrl = m.kind === 'action'
       ? h('button', { class: 'run', text: 'Run', onclick: function () { M.run(m.id); } })
       : h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', onclick: function () { M.toggle(m.id); } });
-    var closeX = h('button', { class: 'iconbtn', title: 'Close panel', style: 'width:28px;height:28px', onclick: function () { state.selected = null; render(); } });
+    var closeX = h('button', { class: 'iconbtn', title: 'Close panel (Esc)', style: 'width:28px;height:28px', onclick: function () { state.selected = null; render(); } });
     closeX.innerHTML = icon('Close', 14);
     dp.appendChild(h('div', { class: 'dp-hd' }, [
       h('div', { style: 'flex:1;min-width:0' }, [h('h3', { text: m.name }), h('p', { text: m.description })]),
@@ -2083,7 +2347,7 @@ try {
     // keybind section
     var kb = h('div', { class: 'sect' }, [h('h4', { text: 'Keybind' })]);
     kb.appendChild(h('div', { class: 'row' }, [
-      h('div', { class: 'lb', html: m.kind === 'action' ? 'Run with key' : 'Toggle with key<small>Backspace clears · Esc cancels</small>' }),
+      h('div', { class: 'lb', html: m.kind === 'action' ? 'Run with key<small>Backspace clears · Esc cancels</small>' : 'Toggle with key<small>Backspace clears · Esc cancels</small>' }),
       keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); })
     ]));
     if (m.kind === 'toggle') {
@@ -2106,17 +2370,19 @@ try {
       });
       orderG.forEach(function (g) {
         var sect = h('div', { class: 'sect' }, [h('h4', { text: g })]);
+        var any = false;
         groups[g].forEach(function (s) {
           if (s.showIf && !M.getSetting(m.id, s.showIf)) return;
-          sect.appendChild(settingRow(m, s));
+          sect.appendChild(settingRow(m, s)); any = true;
         });
-        dp.appendChild(sect);
+        if (any) dp.appendChild(sect);
       });
       dp.appendChild(h('div', { class: 'btns' }, [
-        h('button', { class: 'btn', text: 'Reset settings', onclick: function () { M.resetSettings(m.id); render(); } })
+        h('button', { class: 'btn', text: 'Reset all settings', onclick: function () { M.resetSettings(m.id); render(); } })
       ]));
     }
     detailEl.appendChild(dp);
+    detailEl.scrollTop = top;
   }
 
   function seg(values, current, onPick, labels) {
@@ -2155,51 +2421,70 @@ try {
     return b;
   }
 
+  function sameValue(a, b) {
+    if (typeof b === 'number') return Number(a) === b;
+    if (typeof b === 'string' && typeof a === 'string') return a.toLowerCase() === b.toLowerCase();
+    return a === b || String(a) === String(b);
+  }
+
+  /** ↺ button: puts one setting back to its default. Bright only when changed. */
+  function resetButton(m, s, v) {
+    var b = h('button', { class: 'rst', text: '↺', title: 'Reset to default (' + (s.type === 'slider' || s.type === 'number' ? fmt(s.default, s) : s.type === 'key' ? keyName(s.default) : String(s.default)) + ')',
+      'aria-label': 'Reset ' + s.label, onclick: function (e) {
+        e.stopPropagation();
+        M.setSetting(m.id, s.key, s.default); // tells the module
+        // Forget the saved value so a future default change applies.
+        var saved = store.settings[m.id];
+        if (saved) { delete saved[s.key]; if (!Object.keys(saved).length) delete store.settings[m.id]; M._save(); }
+        render();
+      } });
+    b.sync = function (val) { b.classList.toggle('dirty', !sameValue(val, s.default)); };
+    b.sync(v);
+    return b;
+  }
+
   function settingRow(m, s) {
     var v = M.getSetting(m.id, s.key);
-    var set = function (val) { M.setSetting(m.id, s.key, val); };
-    var lb = h('div', { class: 'lb', text: s.label });
-    if (s.description) lb.appendChild(h('small', { text: s.description }));
+    var canReset = s.type !== 'button' && s.default !== undefined;
+    var rst = canReset ? resetButton(m, s, v) : null;
+    var set = function (val) { M.setSetting(m.id, s.key, val); if (rst) rst.sync(M.getSetting(m.id, s.key)); };
+    var help = function () { return s.description ? h('span', { class: 'help', text: s.description, title: s.description }) : null; };
+    var lb = h('div', { class: 'lb' }, [h('span', { text: s.label }), help()]);
+    var row = function (control) { return h('div', { class: 'row' }, [lb, control, rst]); };
     switch (s.type) {
       case 'toggle':
-        return h('div', { class: 'row' }, [lb, h('button', { class: 'sw' + (v ? ' on' : ''), role: 'switch', 'aria-checked': v ? 'true' : 'false', onclick: function () { set(!v); render(); } })]);
+        return row(h('button', { class: 'sw' + (v ? ' on' : ''), role: 'switch', 'aria-checked': v ? 'true' : 'false', 'aria-label': s.label, onclick: function () { set(!v); render(); } }));
       case 'slider':
       case 'number': {
         if (s.type === 'number' && (typeof s.min !== 'number' || typeof s.max !== 'number')) {
-          return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'number', value: v, step: s.step || 'any', onchange: function (e) { set(e.target.value); } })]);
+          return row(h('div', { class: 'color' }, [h('input', { class: 'inp', style: 'width:110px', type: 'number', value: v, step: s.step || 'any', onchange: function (e) { set(e.target.value); } }), s.unit ? h('span', { class: 'unit', text: s.unit }) : null]));
         }
         var valEl = h('span', { class: 'val', text: fmt(v, s) });
-        var r = h('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: v });
+        var r = h('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: v, 'aria-label': s.label });
         var pct = function (x) { r.style.setProperty('--p', ((x - s.min) / (s.max - s.min) * 100) + '%'); };
         pct(v);
         r.addEventListener('input', function () { pct(Number(r.value)); valEl.textContent = fmt(Number(r.value), s); set(r.value); });
-        var top = h('div', { class: 'top2' }, [h('span', { text: s.label }), valEl]);
-        var col = h('div', { class: 'col' }, [top, r]);
-        if (s.description) col.appendChild(h('div', { class: 'hint', text: s.description }));
-        return col;
+        return h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { class: 'grow', text: s.label }), valEl, rst]), r, help()]);
       }
       case 'select': {
         var opts = s.options.map(function (o) { return typeof o === 'object' ? o : { value: o, label: o }; });
         if (opts.length <= 4) {
-          var col2 = h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { text: s.label })]), seg(opts, v, function (val) { set(val); render(); })]);
-          if (s.description) col2.appendChild(h('div', { class: 'hint', text: s.description }));
-          return col2;
+          return h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { class: 'grow', text: s.label }), rst]), seg(opts, v, function (val) { set(val); render(); }), help()]);
         }
-        var sel = h('select', { class: 'inp', onchange: function (e) { set(e.target.value); } }, opts.map(function (o) {
+        return row(h('select', { class: 'inp', onchange: function (e) { set(e.target.value); } }, opts.map(function (o) {
           return h('option', { value: o.value, selected: String(o.value) === String(v), text: o.label });
-        }));
-        return h('div', { class: 'row' }, [lb, sel]);
+        })));
       }
       case 'color': {
         var code = h('code', { text: v });
-        return h('div', { class: 'row' }, [lb, h('div', { class: 'color' }, [code, h('input', { type: 'color', value: v || '#ffffff', oninput: function (e) { code.textContent = e.target.value; set(e.target.value); } })])]);
+        return row(h('div', { class: 'color' }, [code, h('input', { type: 'color', value: v || '#ffffff', 'aria-label': s.label, oninput: function (e) { code.textContent = e.target.value; set(e.target.value); } })]));
       }
       case 'key':
-        return h('div', { class: 'row' }, [lb, keyButton(v, set)]);
+        return row(keyButton(v, set));
       case 'button':
-        return h('div', { class: 'row' }, [lb, h('button', { class: 'btn', text: s.default || 'Run', onclick: function () { M.clickSettingButton(m.id, s.key); render(); } })]);
+        return row(h('button', { class: 'btn', text: s.default || 'Run', onclick: function () { M.clickSettingButton(m.id, s.key); render(); } }));
       default:
-        return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'text', value: v == null ? '' : v, onchange: function (e) { set(e.target.value); } })]);
+        return row(h('input', { class: 'inp', type: 'text', value: v == null ? '' : v, 'aria-label': s.label, onchange: function (e) { set(e.target.value); } }));
     }
   }
 
@@ -2222,8 +2507,7 @@ try {
     all.forEach(function (m) { if (m.keybind) count[m.keybind] = (count[m.keybind] || 0) + 1; });
     var conflicts = Object.keys(count).filter(function (k) { return count[k] > 1; });
     subEl.textContent = '  ' + all.filter(function (m) { return m.keybind; }).length + ' keys bound' + (conflicts.length ? ' · ' + conflicts.length + ' clash' + (conflicts.length > 1 ? 'es' : '') : '');
-    bodyEl.classList.remove('detail');
-    detailEl.textContent = '';
+    detailEl.classList.remove('open');
     var page = h('div', { class: 'page', style: 'grid-template-columns:1fr' });
     var q = h('input', { class: 'inp', style: 'width:220px', placeholder: 'Filter…', value: kbState.q, oninput: function (e) { kbState.q = e.target.value.toLowerCase(); renderKeybinds(); var again = bodyEl.querySelector('input.inp'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } } });
     page.appendChild(h('div', { class: 'sect' }, [
@@ -2238,7 +2522,7 @@ try {
       ])
     ]));
     var table = h('div', { class: 'kbtable' });
-    CATEGORIES.forEach(function (cat) {
+    categoryList().forEach(function (cat) {
       var rows = all.filter(function (m) {
         return m.category === cat && (!kbState.boundOnly || m.keybind) && (!kbState.q || (m.name + ' ' + keyName(m.keybind)).toLowerCase().indexOf(kbState.q) !== -1);
       });
@@ -2275,8 +2559,7 @@ try {
   function renderSettings() {
     titleEl.textContent = 'Client Settings';
     subEl.textContent = '';
-    bodyEl.classList.remove('detail');
-    detailEl.textContent = '';
+    detailEl.classList.remove('open');
     var page = h('div', { class: 'page' });
 
     function cRow(label, desc, control) {
@@ -2396,6 +2679,13 @@ try {
       plist
     ]));
 
+    // Panels other files add to Client Settings (e.g. the home screen toggle).
+    (extras.Settings || []).forEach(function (fn) {
+      var box = h('div', { class: 'sect' });
+      try { fn(box, ui); } catch (e) { console.error('[OvO Client] settings panel failed', e); }
+      page.appendChild(box);
+    });
+
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: "What's new in " + M.version }),
       h('div', { class: 'hint', html: CHANGELOG.map(function (l) { return '• ' + escapeHtml(l); }).join('<br>') })
@@ -2453,7 +2743,9 @@ try {
       setOpen(!state.open);
     } else if (e.code === 'Escape' && state.open) {
       e.stopPropagation();
-      if (state.selected) { state.selected = null; render(); } else setOpen(false);
+      if (state.selected) { state.selected = null; render(); }
+      else if (state.query) { searchInput.value = ''; state.query = ''; render(); }
+      else setOpen(false);
     } else if (state.open && (e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
       e.preventDefault(); searchInput.focus(); searchInput.select();
     }
@@ -2475,7 +2767,14 @@ try {
   M.on('notify', function (n) { toast(n.title, n.text, n.kind); });
 
   var ui = { h: h, icon: icon, keyName: keyName, seg: seg, keyButton: keyButton, toast: toast, render: function () { queueRender(); }, escape: escapeHtml };
-  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go, addExtra: addExtra, ui: ui };
+  M.client = {
+    open: function () { setOpen(true); },
+    close: function () { setOpen(false); },
+    /** Open the menu on a page: 'Home', a category ('Skins', 'Maps', 'Items', 'Multiplayer'…), 'All', 'Favorites', 'Recent', 'Keybinds' or 'Settings'. */
+    openPage: function (page) { setOpen(true, page || 'Home'); },
+    isOpen: function () { return state.open; },
+    render: render, toast: toast, go: go, addExtra: addExtra, ui: ui
+  };
   setTimeout(function () {
     if (store.client.lastVersion !== M.version) {
       var first = !store.client.lastVersion;
@@ -6552,6 +6851,183 @@ try {
 
 })();
 
+// ----- mods/mapparts.js -----
+;(function(){
+// OvO Client - Map parts: the catalogue of every part the map editor can place
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var HALF_PI = Math.PI / 2;
+
+  // t = piece type, tex = the game's image name (null = no image), kind = how the editor places it:
+  // 'drag' draws a box, 'click' drops one item. defaults = settings a new piece starts with.
+  var LIST = [
+    { t: 'solid', tex: 'solid', name: 'Solid', group: 'Blocks', kind: 'drag', defaults: { w: 128, h: 32 } },
+    { t: 'solid2', tex: 'solid2', name: 'Solid 2', group: 'Blocks', kind: 'drag', defaults: { w: 128, h: 32 } },
+    { t: 'solid3', tex: 'solid3', name: 'Solid 3', group: 'Blocks', kind: 'drag', defaults: { w: 128, h: 32 } },
+    { t: 'jumpthrough', tex: 'jumpthrough', name: 'Jump-through', group: 'Blocks', kind: 'drag', defaults: { w: 128, h: 16 } },
+    { t: 'groundpoundsolid', tex: 'groundpoundsolid', name: 'Breakable', group: 'Blocks', kind: 'drag', defaults: { w: 96, h: 32 } },
+    { t: 'spike', tex: 'spike', name: 'Spike', group: 'Danger', kind: 'click', defaults: {} },
+    { t: 'spike2', tex: 'spike2', name: 'Spike 2', group: 'Danger', kind: 'click', defaults: {} },
+    { t: 'rocketlauncher', tex: 'rocketlauncher', name: 'Rocket launcher', group: 'Danger', kind: 'click', defaults: { range: 300, rate: 1 } },
+    { t: 'jumpboost', tex: 'jumpboost', name: 'Jump boost', group: 'Movement', kind: 'click', defaults: { s: 0.7 } },
+    { t: 'portal', tex: 'portal', name: 'Portal', group: 'Movement', kind: 'click', defaults: {} },
+    { t: 'gravityzone', tex: 'gravityzone', name: 'Gravity zone', group: 'Movement', kind: 'drag', defaults: { w: 160, h: 160, dir: 'up' } },
+    { t: 'solidmove', tex: 'solidmove', name: 'Moving block', group: 'Movement', kind: 'drag', defaults: { w: 128, h: 32, s: 120, mode: 'bounce', pause: 0.5 } },
+    { t: 'start', tex: null, name: 'Start', group: 'Goal', kind: 'click', defaults: {}, emoji: '🚩' },
+    { t: 'flag', tex: 'endflag', name: 'Flag', group: 'Goal', kind: 'click', defaults: {} },
+    { t: 'checkpoint', tex: null, name: 'Checkpoint', group: 'Goal', kind: 'click', defaults: {}, emoji: '⚑' },
+    { t: 'coin', tex: 'coin', name: 'Coin', group: 'Goal', kind: 'click', defaults: {} },
+    { t: 'gem', tex: null, name: 'Gem', group: 'Goal', kind: 'click', defaults: {}, emoji: '💎' },
+    { t: 'sign', tex: null, name: 'Sign', group: 'Text', kind: 'click', defaults: { w: 200, h: 40, text: 'Hello!', size: 1 }, emoji: '🪧' },
+    { t: 'popup', tex: null, name: 'Pop-up area', group: 'Text', kind: 'drag', defaults: { w: 200, h: 120, text: 'Message', once: true }, emoji: '💬' }
+  ];
+  var BY = Object.create(null);
+  LIST.forEach(function (e) { BY[e.t] = e; });
+  // Entries that are only palette items (goal markers); they are never stored as pieces.
+  var EDITOR_ONLY = ['start', 'flag', 'checkpoint', 'coin', 'gem'];
+
+  function get(t) { return typeof t === 'string' && BY[t] ? BY[t] : null; }
+  /** True for types that may appear in a map's pieces[]. */
+  function isPiece(t) { return !!get(t) && EDITOR_ONLY.indexOf(t) === -1; }
+  function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
+  /** Positive number or the default (range, rate, jump strength). */
+  function pos(v, d) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : d; }
+  /** Angle snapped to the nearest quarter turn: 0 right, 1 down, 2 left, 3 up. */
+  function quarter(a) { var q = Math.round(num(a, 0) / HALF_PI) % 4; return q < 0 ? q + 4 : q; }
+
+  /** Map-space bounding box of a piece: {x1,y1,x2,y2}. */
+  function box(pc) {
+    var x = pc.x, y = pc.y, w = num(pc.w, 32), h = num(pc.h, 32);
+    switch (pc.t) {
+      case 'spike': case 'spike2': case 'jumpboost':
+        return { x1: x - 16, y1: y - 16, x2: x + 16, y2: y + 16 };
+      case 'portal':
+        return quarter(pc.a) % 2 ? { x1: x - 32, y1: y - 4, x2: x + 32, y2: y + 4 } : { x1: x - 4, y1: y - 32, x2: x + 4, y2: y + 32 };
+      case 'rocketlauncher':
+        switch (quarter(pc.a)) {
+          case 1: return { x1: x - 16, y1: y - 8, x2: x + 16, y2: y + 56 };
+          case 2: return { x1: x - 56, y1: y - 16, x2: x + 8, y2: y + 16 };
+          case 3: return { x1: x - 16, y1: y - 56, x2: x + 16, y2: y + 8 };
+          default: return { x1: x - 8, y1: y - 16, x2: x + 56, y2: y + 16 };
+        }
+      default:
+        return { x1: x, y1: y, x2: x + w, y2: y + h };
+    }
+  }
+
+  // --- images ------------------------------------------------------------------------
+  /** The loaded game image for a texture name and frame: {img, sx, sy, w, h} or null. */
+  function frame(tex, i) {
+    var t = tex && O() && O().spawnType(tex);
+    if (!t) return null;
+    var f = t.animations && t.animations[0] && t.animations[0].frames[i || 0];
+    var img = f ? f.texture_img : t.texture_img;
+    if (!img || !(img.width || img.naturalWidth)) return null;
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (f && f.width && f.height) return { img: img, sx: f.offx || 0, sy: f.offy || 0, w: f.width, h: f.height };
+    return { img: img, sx: 0, sy: 0, w: iw, h: ih };
+  }
+  /** Draw a game image with its top-left at (sx, sy) on screen, scaled. Returns true if drawn. */
+  function drawImage(g, tex, frameIndex, sx, sy, scale, alpha) {
+    var f = frame(tex, frameIndex);
+    if (!f) return false;
+    var sc = scale || 1, prev = g.globalAlpha;
+    g.globalAlpha = prev * (alpha == null ? 1 : alpha);
+    try { g.drawImage(f.img, f.sx, f.sy, f.w, f.h, sx, sy, f.w * sc, f.h * sc); } catch (e) { g.globalAlpha = prev; return false; }
+    g.globalAlpha = prev;
+    return true;
+  }
+
+  /** Size of a game image frame: {w, h} or null. */
+  function frameSize(tex, i) { var f = frame(tex, i); return f ? { w: f.w, h: f.h } : null; }
+  /** Number of frames in a game image's first animation (0 if unknown). */
+  function frameCount(tex) { var t = tex && O() && O().spawnType(tex); return t && t.animations && t.animations[0] ? t.animations[0].frames.length : 0; }
+
+  var icons = {};
+  /** Small data URL picture for a catalogue type: the game's own image, or an emoji if it has none. */
+  function icon(t) {
+    if (icons[t]) return icons[t];
+    var e = BY[t], c = document.createElement('canvas'), g;
+    c.width = c.height = 48; g = c.getContext('2d');
+    var f = e && e.tex ? frame(e.tex, 0) : null;
+    if (f) {
+      var s = Math.min(44 / f.w, 44 / f.h, 4);
+      g.drawImage(f.img, f.sx, f.sy, f.w, f.h, 24 - f.w * s / 2, 24 - f.h * s / 2, f.w * s, f.h * s);
+    } else {
+      g.font = '32px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText((e && e.emoji) || '?', 24, 26);
+    }
+    var url = c.toDataURL();
+    if (f) icons[t] = url; // emoji icons are stable; image icons wait until the game's image has loaded
+    else if (!(e && e.tex)) icons[t] = url;
+    return url;
+  }
+
+  // --- spawning ----------------------------------------------------------------------
+  function turret(inst) {
+    var b = inst.behavior_insts || [];
+    for (var i = 0; i < b.length; i++) if (/Turret/.test(b[i].type && b[i].type.name)) return b[i];
+    return null;
+  }
+
+  /**
+   * Create the game object for a piece. origin = where map (0,0) is in the level.
+   * opts.editing: don't arm launchers. Returns the instance, or null (signs/pop-ups/coins etc. spawn nothing here).
+   */
+  function spawn(pc, origin, opts) {
+    var o = O(), x = origin.x + pc.x, y = origin.y + pc.y, a = num(pc.a, 0), inst = null, w = num(pc.w, 32), h = num(pc.h, 32);
+    switch (pc.t) {
+      case 'solid': case 'solid2': case 'solid3': case 'jumpthrough': case 'groundpoundsolid': case 'solidmove':
+        return o.spawn(pc.t, x, y, w, h, a);
+      case 'spike': case 'spike2':
+        return o.spawn(pc.t, x, y, 32, 32, a);
+      case 'jumpboost':
+        inst = o.spawn('jumpboost', x, y, 32, 32, a);
+        if (inst) inst.instance_vars[0] = pos(pc.s, 0.7);
+        return inst;
+      case 'portal':
+        inst = o.spawn('portal', x, y, 8, 64, a);
+        if (inst) { inst.instance_vars[0] = num(pc.id, 0); inst.instance_vars[1] = typeof pc.link === 'number' ? pc.link : -1; }
+        return inst;
+      case 'rocketlauncher':
+        inst = o.spawn('rocketlauncher', x, y, 64, 32, a);
+        if (inst) {
+          var tb = turret(inst);
+          if (tb) {
+            tb.range = pos(pc.range, 300); tb.rateOfFire = pos(pc.rate, 1);
+            var p = o.player();
+            if (!(opts && opts.editing) && p) {
+              try { cr.behaviors.Turret.prototype.acts.AddTarget.call(tb, p.type); } catch (e) { /* no turret behaviour */ }
+            }
+          }
+        }
+        return inst;
+      case 'gravityzone':
+        var dir = pc.dir || 'up';
+        if (dir === 'down') return o.spawn('gravityzone', x, y, w, h, 0);
+        if (dir === 'left') return o.spawn('gravityzone', x + w, y, h, w, HALF_PI);
+        if (dir === 'right') return o.spawn('gravityzone', x, y + h, h, w, -HALF_PI);
+        return o.spawn('gravityzone', x + w, y + h, w, h, Math.PI);
+      case 'sign':
+        // The text wraps and centres across the sign's width. The game skips lines that don't fit the
+        // height, so make it tall enough for every line (the text is top-aligned, so this moves nothing).
+        var txt = String(pc.text || ''), sz = num(pc.size, 1), lh = 16 * sz, cpl = Math.max(1, Math.floor(w / lh));
+        var lines = Math.ceil(txt.length / cpl) + txt.split('\n').length + 1;
+        inst = o.spawn('layoutsubtitle', x, y, w, Math.max(h, lines * lh), 0);
+        if (inst) { inst.text = txt; inst.text_changed = true; inst.characterScale = sz; inst.halign = 1; }
+        return inst;
+      default:
+        return null; // popup, coin, start, flag, checkpoint, gem are drawn/handled by the mod
+    }
+  }
+
+  M.mapParts = { isPiece: isPiece, pieceTypes: function () { return LIST.filter(function (e) { return isPiece(e.t); }).map(function (e) { return e.t; }); }, list: function () { return LIST.slice(); }, get: get, box: box, icon: icon, spawn: spawn, drawImage: drawImage, frameSize: frameSize, frameCount: frameCount };
+})();
+
+})();
+
 // ----- mods/maps.js -----
 ;(function(){
 // OvO Client - Maps: "Only Up" style climbing towers built inside OvO
@@ -6660,24 +7136,78 @@ try {
   function bounds(def) {
     var b = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
     function add(x, y) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); }
-    (def.pieces || []).forEach(function (p) { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); });
+    var parts = M.mapParts;
+    (def.pieces || []).forEach(function (p) {
+      if (!parts.isPiece(p.t)) return;
+      var bx = parts.box(p); add(bx.x1, bx.y1); add(bx.x2, bx.y2);
+    });
+    (def.coins || []).forEach(function (c) { add(c.x, c.y); });
     if (def.goal) add(def.goal.x, def.goal.y - 100);
     (def.gems || []).forEach(function (g) { add(g.x, g.y); });
     return b;
   }
   function lib() { var d = M._store.data; d.mapLib = d.mapLib || {}; return d.mapLib; }
-  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; return s.maps; }
+  function store() { var s = M._store.data; s.maps = s.maps || { best: {}, won: {} }; s.maps.best = s.maps.best || {}; s.maps.won = s.maps.won || {}; s.maps.ghosts = s.maps.ghosts || {}; return s.maps; }
   /** Clean copy of a map for saving/sharing (only the fields a map needs). */
   function clean(def) {
     var r = function (n) { return Math.round(n); };
-    return {
-      v: 1, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
-      pieces: (def.pieces || []).map(function (p) { return { t: p.t, x: r(p.x), y: r(p.y), w: r(p.w), h: r(p.h) }; }),
+    var n = function (v) { return typeof v === 'number' && isFinite(v); };
+    var DIRS = ['up', 'down', 'left', 'right'], MODES = ['loop', 'bounce'];
+    function piece(p) {
+      var d = M.mapParts && M.mapParts.get(p.t), dw = d && d.defaults.w || 32, dh = d && d.defaults.h || 32;
+      var o = { t: p.t, x: r(p.x), y: r(p.y), w: n(p.w) ? r(p.w) : dw, h: n(p.h) ? r(p.h) : dh };
+      if (n(p.a) && p.a) o.a = Math.round(p.a * 10000) / 10000;
+      ['id', 'link'].forEach(function (k) { if (n(p[k])) o[k] = r(p[k]); });
+      ['s', 'rate', 'range'].forEach(function (k) { if (n(p[k]) && p[k] > 0) o[k] = Math.round(p[k] * 1000) / 1000; });
+      ['pause', 'size'].forEach(function (k) { if (n(p[k])) o[k] = Math.round(p[k] * 1000) / 1000; });
+      if (MODES.indexOf(p.mode) !== -1) o.mode = p.mode;
+      if (DIRS.indexOf(p.dir) !== -1) o.dir = p.dir;
+      if (typeof p.once === 'boolean') o.once = p.once;
+      if (typeof p.text === 'string') o.text = p.text.slice(0, 200);
+      if (Array.isArray(p.path)) o.path = p.path.filter(function (q) { return q && n(q.x) && n(q.y); }).map(function (q) { return { x: r(q.x), y: r(q.y) }; });
+      return o;
+    }
+    var out = {
+      v: 2, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
+      pieces: (def.pieces || []).filter(function (p) { return p && M.mapParts.isPiece(p.t); }).map(piece),
       goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
       gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
+      coins: (def.coins || []).map(function (c) { return { x: r(c.x), y: r(c.y) }; }),
       checkpoints: (def.checkpoints || []).map(function (c) { return { x: r(c.x), y: r(c.y), w: r(c.w || 64) }; })
-    };
+    }, g = cleanGhost(def.ghost);
+    if (g) out.ghost = g;
+    return out;
   }
+
+  // --- ghost data: { hz:15, t:finishSeconds|null, d:[x0,y0,dx,dy,...] } (map-local integer centre positions) ---
+  var GHZ = 15, GCAP = 4500;
+  /** Validated copy of ghost data, or null when it isn't usable. */
+  function cleanGhost(g) {
+    if (!g || typeof g !== 'object' || !Array.isArray(g.d)) return null;
+    var d = [], len = Math.min(g.d.length, GCAP * 2);
+    len -= len % 2;
+    for (var i = 0; i < len; i++) {
+      var v = g.d[i];
+      if (typeof v !== 'number' || !isFinite(v)) return null;
+      d.push(Math.max(-1000000, Math.min(1000000, Math.round(v))));
+    }
+    if (d.length < 2) return null;
+    return { hz: GHZ, t: typeof g.t === 'number' && isFinite(g.t) && g.t >= 0 ? Math.round(g.t * 100) / 100 : null, d: d };
+  }
+  /** Absolute [x0,y0,x1,y1,...] positions from delta data. */
+  function ghostAbs(g) {
+    if (!g) return null;
+    var a = [], x = 0, y = 0;
+    for (var i = 0; i + 1 < g.d.length; i += 2) { x += g.d[i]; y += g.d[i + 1]; a.push(x, y); }
+    return a;
+  }
+  function ghostFromPts(pts, t) {
+    var d = [], px = 0, py = 0;
+    for (var i = 0; i < pts.length; i += 2) { d.push(pts[i] - px, pts[i + 1] - py); px = pts[i]; py = pts[i + 1]; }
+    return { hz: GHZ, t: t, d: d };
+  }
+  function ghostKey(def) { return def.id || ('custom:' + def.name); }
+  function getGhost(key) { var s = store(); return s.ghosts && s.ghosts[key] ? cleanGhost(s.ghosts[key]) : null; }
 
   // --- runtime ------------------------------------------------------------------------
   var active = null, hudEl = null;
@@ -6694,11 +7224,52 @@ try {
       else if (tex !== 'collider') inst.visible = false;
     });
   }
+  var movers = [];
+  /** Registers a moving block: it starts at its own x,y and walks the path offsets (loop or bounce). */
+  function addMover(inst, pc) {
+    var path = (pc.path || []).filter(function (q) { return q && isFinite(q.x) && isFinite(q.y); });
+    if (!path.length) return;
+    var sx = inst.x, sy = inst.y, pts = [{ x: sx, y: sy }];
+    path.forEach(function (q) { pts.push({ x: sx + q.x, y: sy + q.y }); });
+    movers.push({
+      inst: inst, pts: pts, i: 0, dir: 1, wait: 0,
+      speed: pc.s > 0 ? pc.s : 120, loop: pc.mode === 'loop', pause: pc.pause >= 0 ? pc.pause : 0.5
+    });
+  }
+  function stepMover(m, dt) {
+    var pts = m.pts, left = dt, guard = 0;
+    while (left > 0 && guard++ < 16) {
+      if (m.wait > 0) { var w = Math.min(m.wait, left); m.wait -= w; left -= w; if (m.wait > 0) break; continue; }
+      var next = m.i + m.dir;
+      if (m.loop) next = (m.i + 1) % pts.length;
+      var a = pts[m.i], b = pts[next], dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+      var cx = m.inst.x - a.x, cy = m.inst.y - a.y, done = Math.sqrt(cx * cx + cy * cy), remain = len - done;
+      var move = m.speed * left;
+      if (move < remain) {
+        var f = (done + move) / (len || 1);
+        m.inst.x = a.x + dx * f; m.inst.y = a.y + dy * f; m.inst.set_bbox_changed();
+        break;
+      }
+      m.inst.x = b.x; m.inst.y = b.y; m.inst.set_bbox_changed();
+      left -= m.speed > 0 ? remain / m.speed : left;
+      m.i = next;
+      if (!m.loop && (m.i === pts.length - 1 || m.i === 0)) m.dir = m.i === 0 ? 1 : -1;
+      m.wait = m.pause;
+    }
+  }
+  function tickMovers(rt) {
+    if (!movers.length || !active) return;
+    var o = O(), dt = rt && rt.dt > 0 ? Math.min(rt.dt, 0.1) : 0;
+    if (!dt) return;
+    movers = movers.filter(function (m) { return o.alive(m.inst); });
+    movers.forEach(function (m) { stepMover(m, dt); });
+  }
+
   /**
    * Clears the host level, enlarges it to fit `def`, spawns its pieces.
    * Returns the origin (where map coordinate 0,0 is in the level). Used by the player and the editor.
    */
-  function stage(def, fixed) {
+  function stage(def, fixed, opts) {
     var o = O(), p = o.player(), rt = o.rt();
     if (!p || !rt || o.layoutName() !== HOST) return null;
     var L = rt.running_layout;
@@ -6712,10 +7283,12 @@ try {
     }
     L.unbounded_scrolling = true;
     clearLevel(p);
+    movers = [];
     var made = [];
     (def.pieces || []).forEach(function (pc) {
-      var inst = o.spawn(pc.t, origin.x + pc.x, origin.y + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.t === 'spike' ? 32 : pc.h, 0);
+      var inst = M.mapParts.spawn(pc, origin, opts);
       if (inst) made.push(inst);
+      if (inst && pc.t === 'solidmove' && !fixed && !(opts && opts.editing)) addMover(inst, pc);
     });
     return { origin: origin, made: made, bounds: b };
   }
@@ -6738,15 +7311,17 @@ try {
   function play(def, opts) {
     var o = O();
     M.maps.editor && M.maps.editor.close && M.maps.editor.close(true);
-    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), maxH: 0, won: false, origin: null, test: !!(opts && opts.test) };
+    active = { id: def.id || null, map: def, t0: performance.now(), checkpoint: null, gems: (def.gems || []).map(function (g) { return { x: g.x, y: g.y, got: false }; }), coins: (def.coins || []).map(function (c) { return { x: c.x, y: c.y, got: false }; }), popSeen: {}, popIn: {}, maxH: 0, won: false, origin: null, test: !!(opts && opts.test), gt: 0, rec: null, manual: false, playGhost: null };
+    startRecording(false);
+    loadPlayGhost();
     ensureHud();
     if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
-    M.notify(def.name, def.goal ? 'Reach the 🏆!' : 'No goal set: just explore', 'info');
+    M.notify(def.name, def.goal ? 'Reach the flag!' : 'No goal set: just explore', 'info');
   }
   function stop(restart) {
     if (active) restoreLayout();
     var wasTest = active && active.test;
-    active = null; if (hudEl) hudEl.style.display = 'none';
+    active = null; movers = []; if (hudEl) hudEl.style.display = 'none'; hidePop();
     if (restart) O().restart();
     return wasTest;
   }
@@ -6754,6 +7329,7 @@ try {
   M.on('levelStart', function (name) {
     if (!active) return;
     if (name !== HOST) { stop(false); return; }
+    active.origin = null; // stale until build() has staged the map again
     setTimeout(build, 60);
   });
 
@@ -6763,6 +7339,7 @@ try {
     var ox = active.origin.x, oy = active.origin.y, lx = p.x - ox, ly = p.y + p.height / 2 - oy;
     active.maxH = Math.max(active.maxH, -ly);
     var d = active.map;
+    recordTick(p.x - ox, p.y - oy);
     if (o.onFloor()) {
       (d.checkpoints || []).forEach(function (c, i) {
         if (Math.abs(ly - c.y) < 8 && lx > c.x - 4 && lx < c.x + (c.w || 64) + 4 && (!active.checkpoint || active.checkpoint.i !== i)) {
@@ -6774,13 +7351,18 @@ try {
     active.gems.forEach(function (g) {
       if (!g.got && Math.abs(lx - g.x) < 40 && Math.abs(ly - p.height / 2 - g.y) < 50) { g.got = true; F().burst(ox + g.x, oy + g.y, { count: 22, colors: ['#b388ff', '#fff', '#22d3ee'], speed: 220, gravity: 0, life: 0.6 }); F().sfx.coin(); }
     });
-    if (d.goal && !active.won && Math.abs(lx - d.goal.x) < 70 && Math.abs(ly - d.goal.y) < 90) {
+    active.coins.forEach(function (c) {
+      if (!c.got && Math.abs(lx - c.x) < 36 && Math.abs(ly - p.height / 2 - c.y) < 46) { c.got = true; F().burst(ox + c.x, oy + c.y, { count: 14, colors: ['#ffd166', '#fff', '#ffb703'], speed: 180, gravity: 0, life: 0.5 }); F().sfx.coin(); }
+    });
+    tickPopups(lx, ly);
+    if (d.goal && !active.won && Math.abs(lx - d.goal.x) <= 50 && ly >= d.goal.y - 200 && ly - p.height <= d.goal.y + 20) {
       active.won = true;
       var t = (performance.now() - active.t0) / 1000, s = store(), key = active.id || ('custom:' + d.name), prev = s.best[key];
       if (!active.test && (!prev || t < prev)) s.best[key] = t;
       s.won[key] = true; M._save();
       F().sfx.win(); F().shake(6);
       for (var k = 0; k < 6; k++) (function (k) { setTimeout(function () { F().burst(innerWidth * (0.2 + Math.random() * 0.6), innerHeight * (0.2 + Math.random() * 0.3), { screen: true, count: 70, color: 'rainbow', speed: 330, gravity: 160, drag: 1.2, life: 1.3 }); }, k * 250); })(k);
+      finishRecording(key);
       M.notify(d.name, 'Finished in ' + t.toFixed(2) + 's' + (!active.test && (!prev || t < prev) ? ' · NEW BEST' : ''), 'on');
     }
     if (active.bounds && ly > active.bounds.maxY + 900) {
@@ -6788,6 +7370,109 @@ try {
       o.setPos(p, ox + spot.x, oy + spot.y - p.height / 2 - 2);
       var b = o.platform(); if (b) { b.dx = 0; b.dy = 0; }
     }
+  }
+
+  // --- ghost recording and playback ------------------------------------------------------
+  function loadPlayGhost() {
+    var g = getGhost(ghostKey(active.map)) || cleanGhost(active.map.ghost);
+    active.playGhost = g ? { abs: ghostAbs(g), t: g.t } : null;
+  }
+  /** Starts a recording on game time. Manual ones are always saved when they stop. */
+  function startRecording(manual) {
+    if (!active) return;
+    active.manual = !!manual;
+    active.rec = (manual || !active.test) ? { pts: [], manual: !!manual } : null;
+  }
+  /** Called every tick while the map is staged: advances game time and samples at 15 Hz. */
+  function recordTick(cx, cy) {
+    var rt = O().rt(), dt = rt && rt.dt > 0 ? Math.min(rt.dt, 0.1) : 0;
+    if (!active.won) active.gt += dt;
+    var r = active.rec; if (!r || active.won) return;
+    while (r.pts.length / 2 <= active.gt * GHZ && r.pts.length < GCAP * 2) r.pts.push(Math.round(cx), Math.round(cy));
+  }
+  function saveGhost(key, rec, t) {
+    if (!rec || rec.pts.length < 2) return;
+    store().ghosts[key] = ghostFromPts(rec.pts, t === null ? null : Math.round(t * 100) / 100);
+    M._save();
+  }
+  function finishRecording(key) {
+    var r = active.rec; if (!r) return;
+    var t = active.gt, old = getGhost(key);
+    if (r.manual || !old || old.t === null || t < old.t) saveGhost(key, r, t);
+    active.rec = null;
+  }
+  function toggleRecord() {
+    if (!active) { M.notify('Ghost', 'Start a map first', 'error'); return false; }
+    var key = ghostKey(active.map);
+    if (active.rec && active.rec.manual) {
+      saveGhost(key, active.rec, active.won ? active.gt : null);
+      M.notify('Ghost', 'Ghost saved (' + Math.round(active.rec.pts.length / 2) + ' samples)', 'on');
+      active.rec = null; active.manual = false;
+      return false;
+    }
+    // restart the map from the start with a fresh timer
+    active.checkpoint = null; active.won = false; active.gt = 0; active.t0 = performance.now(); active.maxH = 0;
+    active.gems.forEach(function (g) { g.got = false; }); active.coins.forEach(function (c) { c.got = false; });
+    active.popSeen = {}; active.popIn = {};
+    startRecording(true);
+    active.origin = null;
+    var o = O(); if (o.layoutName() === HOST) o.restart(); else o.goTo(HOST);
+    M.notify('Ghost', 'Recording from the start', 'info');
+    return true;
+  }
+  function drawGhost(g, L) {
+    var pg = active.playGhost;
+    if (!pg || !M.isEnabled('map-ghost')) return;
+    var a = pg.abs, n = a.length / 2, f = active.gt * GHZ, i = Math.floor(f);
+    if (i >= n || i < 0) return;
+    var x = a[i * 2], y = a[i * 2 + 1], vx = 0;
+    if (i + 1 < n) {
+      var nx = a[i * 2 + 2], ny = a[i * 2 + 3];
+      if (Math.abs(nx - x) < 400 && Math.abs(ny - y) < 400) { var k = f - i; vx = (nx - x) * GHZ; x += (nx - x) * k; y += (ny - y) * k; }
+    }
+    var o = O(), s = o.toScreen(L, active.origin.x + x, active.origin.y + y); if (!s) return;
+    var sc = viewScale(o, L, active.origin.x + x, active.origin.y + y);
+    var swing = Math.sin(active.gt * 14) * Math.min(1, Math.abs(vx) / 200) * 9 * sc, u = 10 * sc;
+    g.save();
+    g.globalAlpha = 0.4; g.strokeStyle = g.fillStyle = M.getSetting('map-ghost', 'color') || '#22d3ee';
+    g.lineWidth = 3 * sc; g.lineCap = 'round';
+    g.beginPath(); g.arc(s.x, s.y - 2.2 * u, 1.1 * u, 0, 6.283); g.fill();
+    g.beginPath();
+    g.moveTo(s.x, s.y - 1.1 * u); g.lineTo(s.x, s.y + 0.9 * u);               // body
+    g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x - swing, s.y + 2.3 * u);       // legs
+    g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x + swing, s.y + 2.3 * u);
+    g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x + swing * 0.8, s.y + 0.6 * u); // arms
+    g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x - swing * 0.8, s.y + 0.6 * u);
+    g.stroke();
+    g.restore();
+  }
+
+  // --- pop-up areas: a banner at the top centre when the player enters a pop-up box ---
+  var popEl = null, popTimer = 0;
+  function hidePop() { clearTimeout(popTimer); if (popEl) { popEl.style.opacity = '0'; popEl.style.display = 'none'; } }
+  function showPop(text) {
+    if (!popEl) {
+      popEl = document.createElement('div');
+      popEl.className = 'ovo-hud';
+      popEl.setAttribute('data-mod', 'maps-popup');
+      popEl.style.cssText = 'left:50%;top:14%;transform:translateX(-50%);max-width:60%;text-align:center;font-size:18px;font-weight:600;padding:10px 18px;white-space:pre-wrap;pointer-events:none;transition:opacity .4s';
+      M.hudLayer().appendChild(popEl);
+    }
+    popEl.textContent = text;
+    popEl.style.display = ''; popEl.style.opacity = '1';
+    clearTimeout(popTimer);
+    popTimer = setTimeout(function () { popEl.style.opacity = '0'; popTimer = setTimeout(function () { popEl.style.display = 'none'; }, 450); }, 3000);
+  }
+  function tickPopups(lx, ly) {
+    var cy = ly - O().player().height / 2;
+    ((active.map.pieces) || []).forEach(function (pc, i) {
+      if (pc.t !== 'popup') return;
+      var b = M.mapParts.box(pc), inside = lx >= b.x1 && lx <= b.x2 && cy >= b.y1 && cy <= b.y2;
+      if (inside && !active.popIn[i]) {
+        if (!(pc.once && active.popSeen[i])) { active.popSeen[i] = true; if (pc.text) showPop(String(pc.text)); }
+      }
+      active.popIn[i] = inside;
+    });
   }
 
   function ensureHud() {
@@ -6813,20 +7498,28 @@ try {
       '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + (d.color || '#22d3ee') + '">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
       '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
       '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
-      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
-      (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
+      '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.coins.length ? ' · 🪙 ' + active.coins.filter(function (c) { return c.got; }).length + '/' + active.coins.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
+      (active.rec && active.rec.manual ? ' · <b style="color:#ff4d6d">⏺ REC</b>' : '') + (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
-  /** Draw a map's markers (goal, checkpoints, gems). Shared with the editor. */
+  /** Screen pixels per game pixel at a layer point. */
+  function viewScale(o, L, x, y) {
+    var a = o.toScreen(L, x, y), b = o.toScreen(L, x + 100, y);
+    return a && b ? (b.x - a.x) / 100 || 1 : 1;
+  }
+
+  /** Draw a map's markers (goal flag, checkpoints, coins, gems). Shared with the editor. */
   function drawMarkers(g, L, origin, d, state) {
     var o = O(), t = performance.now() / 1000;
     if (d.goal) {
       var gs = o.toScreen(L, origin.x + d.goal.x, origin.y + d.goal.y);
       if (gs) {
-        var gr = g.createRadialGradient(gs.x, gs.y, 4, gs.x, gs.y, 70);
-        gr.addColorStop(0, 'rgba(255,215,90,.9)'); gr.addColorStop(1, 'rgba(255,215,90,0)');
-        g.fillStyle = gr; g.beginPath(); g.arc(gs.x, gs.y, 70, 0, 6.283); g.fill();
-        g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏆', gs.x, gs.y + 14 + Math.sin(t * 2) * 5);
+        var sc = viewScale(o, L, origin.x + d.goal.x, origin.y + d.goal.y);
+        var fl = M.mapParts.frameSize('endflag', 0);
+        // The flag stands on the goal point: bottom of the image at goal.y, centred on goal.x.
+        if (!fl || !M.mapParts.drawImage(g, 'endflag', 0, gs.x - fl.w * sc / 2, gs.y - fl.h * sc, sc, 1)) {
+          g.font = '44px "Segoe UI Emoji","Apple Color Emoji",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText('🏁', gs.x, gs.y);
+        }
       }
     }
     (d.checkpoints || []).forEach(function (c, i) {
@@ -6835,6 +7528,15 @@ try {
       g.strokeStyle = on ? '#22d3ee' : 'rgba(80,80,80,.8)'; g.lineWidth = 2;
       g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x, s.y - 40); g.stroke();
       g.fillStyle = on ? '#22d3ee' : 'rgba(120,120,120,.9)'; g.beginPath(); g.moveTo(s.x, s.y - 40); g.lineTo(s.x + 20, s.y - 33); g.lineTo(s.x, s.y - 26); g.fill();
+    });
+    (state ? state.coins : (d.coins || [])).forEach(function (c) {
+      if (c.got) return;
+      var s = o.toScreen(L, origin.x + c.x, origin.y + c.y); if (!s) return;
+      var cf = M.mapParts.frameSize('coin', 0), n = M.mapParts.frameCount('coin') || 7;
+      var sc = viewScale(o, L, origin.x + c.x, origin.y + c.y), idx = Math.floor(t * 15) % n;
+      if (!cf || !M.mapParts.drawImage(g, 'coin', idx, s.x - cf.w * sc / 2, s.y - cf.h * sc / 2, sc, 1)) {
+        g.fillStyle = '#ffd166'; g.beginPath(); g.arc(s.x, s.y, 10, 0, 6.283); g.fill();
+      }
     });
     (state ? state.gems : (d.gems || [])).forEach(function (gm, i) {
       if (gm.got) return;
@@ -6846,9 +7548,11 @@ try {
   }
 
   O().onAfterTick(tickMap);
+  O().onBeforeTick(tickMovers);
   O().onDraw(function (g, info) {
     if (!active || !active.origin || !info.player || O().layoutName() !== HOST) return;
     drawMarkers(g, info.player.layer, active.origin, active.map, active);
+    drawGhost(g, info.player.layer);
     renderHud();
   }, 1);
   window.addEventListener('keydown', function (e) {
@@ -6859,19 +7563,24 @@ try {
 
   // --- public API (used by the Maps page and the editor) ----------------------------
   M.maps = {
-    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds,
+    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds, parts: M.mapParts,
     active: function () { return active; },
     library: lib,
     save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
     remove: function (id) { delete lib()[id]; M._save(); },
     best: function (key) { return store().best[key]; },
-    toCode: function (def) { return M.codec.encode('map', clean(def)); },
+    toCode: function (def) {
+      var c = clean(def), g = getGhost(ghostKey(def));
+      if (g) c.ghost = g;
+      return M.codec.encode('map', c);
+    },
+    ghost: { recording: function () { return !!(active && active.rec && active.rec.manual); }, toggleRecord: toggleRecord, get: getGhost },
     fromCode: function (code) {
       var r = M.codec.decode(code);
       if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
       var d = clean(r.data || {});
       if (!d.pieces.length) throw new Error('That map is empty.');
-      d.pieces = d.pieces.filter(function (p) { return ['solid', 'jumpthrough', 'spike'].indexOf(p.t) !== -1; }).slice(0, 2000);
+      d.pieces = d.pieces.slice(0, 2000);
       return d;
     }
   };
@@ -6883,6 +7592,18 @@ try {
       description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
       onRun: function () { play(m); }
     });
+  });
+
+  M.register({
+    id: 'map-ghost', name: 'Map Ghost', category: CAT, enabledByDefault: true,
+    description: 'Shows a see-through runner replaying your saved ghost (or the one in an imported map) while you play a map.',
+    settings: { color: { type: 'color', label: 'Colour', default: '#22d3ee' } },
+    onEnable: function () {}
+  });
+  M.register({
+    id: 'map-ghost-rec', name: 'Record Ghost', category: CAT, kind: 'action', keybind: 'F8',
+    description: 'Restart the map and record a ghost run from the start. Press again (or finish) to stop and save it as the ghost.',
+    onRun: function (ctx) { if (!active) return ctx.notify('No map running', 'error'); toggleRecord(); }
   });
 
   M.register({
@@ -6900,42 +7621,68 @@ try {
 
 // ----- mods/mapeditor.js -----
 ;(function(){
-// OvO Client - Map editor: build your own maps inside OvO, test them, share them as a code
+// OvO Client - Map editor: build your own maps inside OvO, test them, share them as a code.
+// This file is the core (state, input, drawing, Maps page panel). mapeditor-shapes.js adds the
+// shape tools and mapeditor-ui.js the top bar, part palette and settings box; they talk through
+// the internal object M.maps.editor._ (called I below).
 (function () {
   'use strict';
   var M = OvOMods;
   var O = function () { return M.ovo; };
-  var F = function () { return M.fx; };
+  var P = function () { return M.mapParts; };
   var CAT = 'Maps';
   var FIXED = { w: 24000, h: 20000, ox: 12000, oy: 14000 };
-  var TOOLS = [
-    ['move', '✋', 'Move / resize', '1'], ['platform', '▬', 'Platform', '2'], ['thin', '┄', 'Thin platform (jump up through it)', '3'], ['spike', '▲', 'Spike', '4'],
-    ['checkpoint', '⚑', 'Checkpoint (click a platform)', '5'], ['gem', '💎', 'Gem', '6'], ['start', '🟢', 'Move the start here', '7'], ['goal', '🏆', 'Goal', '8'], ['erase', '🧽', 'Erase', '9']
-  ];
+  // While editing, the player waits here (far from the map) so hazards, portals and zones leave it alone.
+  var PARK = { x: FIXED.ox - 11000, y: FIXED.oy + 5000 };
+  var KEYS = { Digit1: 'move', Digit2: 'solid', Digit3: 'jumpthrough', Digit4: 'spike', Digit5: 'checkpoint', Digit6: 'coin', Digit7: 'start', Digit8: 'flag', Digit9: 'erase' };
+  var FIXED_H = { jumpthrough: 8, groundpoundsolid: 9 };          // drawn at this height
+  var MIN_H = { solid: 12, solid2: 12, solid3: 12, solidmove: 12 }; // drawn at least this high
+  var STAND = ['solid', 'solid2', 'solid3', 'jumpthrough', 'groundpoundsolid', 'solidmove'];
+  var AREA = ['gravityzone', 'popup'];                                // big boxes: hit-tested last
+  var ANGLED = ['spike', 'spike2', 'portal', 'rocketlauncher'];
 
-  var ed = null; // editor state while open
+  var I = {};       // internal API shared with the ui / shapes files
+  var ed = null;    // editor state while open
   function snap(v) { var g = ed.grid; return Math.round(v / g) * g; }
   function snapDown(v) { var g = ed.grid; return Math.floor(v / g) * g; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function isBox(t) { var e = P().get(t); return !!(e && e.defaults.w != null); }
+  function ui() { return I.ui; }
 
   // ---------------------------------------------------------------------------
   // Open / close
   // ---------------------------------------------------------------------------
+  var session = null; // editor state kept while ▶ Test runs
   function open(def) {
     if (M.maps.active()) M.maps.stop(false);
-    var d = def ? JSON.parse(JSON.stringify(def)) : { name: 'My map', pieces: [{ t: 'solid', x: -160, y: 0, w: 320, h: 12 }], goal: { x: 0, y: -260 }, gems: [], checkpoints: [] };
-    d.pieces = d.pieces || []; d.gems = d.gems || []; d.checkpoints = d.checkpoints || [];
-    if (ed) { ed.def = d; } else ed = { def: d, tool: 'platform', grid: 16, zoom: 1, cam: null, undo: [], drag: null, sel: null, staged: null, offs: [] };
+    // Coming back from ▶ Test: restore the whole editing session (undo, tool, camera...).
+    var back = session && def && def._editToken === session.token ? session : null;
+    session = null;
+    if (back && !ed) {
+      ed = back.ed; ed.offs = []; ed.staged = null; ed.drag = null;
+      var o0 = O();
+      if (o0.layoutName() === M.maps.HOST) o0.restart(); else o0.goTo(M.maps.HOST);
+      ensureSurface(); ui() && ui().ensure(); M.client && M.client.close();
+      return;
+    }
+    var d = def ? clone(def) : { name: 'My map', pieces: [{ t: 'solid', x: -160, y: 0, w: 320, h: 12 }], goal: { x: 0, y: -260 }, gems: [], checkpoints: [], coins: [] };
+    d.pieces = d.pieces || []; d.gems = d.gems || []; d.checkpoints = d.checkpoints || []; d.coins = d.coins || [];
+    // A different map: start a fresh undo history so undo can't bring back the old map (or its id).
+    if (ed) { ed.def = d; ed.sel = null; ed.path = null; ed.portalA = null; ed.drag = null; ed.undo = []; ed.merge = null; }
+    else ed = { def: d, tool: 'solid', shape: 'stairs', grid: 16, zoom: 1, cam: null, undo: [], drag: null, sel: null, staged: null, offs: [], hover: null, path: null, portalA: null, merge: null };
     if (def && def.id && String(def.id).indexOf('u') === 0) ed.def.id = def.id;
     var o = O();
     if (o.layoutName() === M.maps.HOST) o.restart(); else o.goTo(M.maps.HOST);
-    ensureUi();
+    ensureSurface();
+    ui() && ui().ensure();
     M.client && M.client.close();
     M.notify('Map editor', 'Right-drag or WASD to move around, wheel to zoom', 'info');
   }
   function close(keepState) {
     if (!ed) return;
     ed.offs.forEach(function (f) { f(); }); ed.offs = [];
-    if (ui) { ui.remove(); ui = null; surface.remove(); surface = null; }
+    ui() && ui().remove();
+    if (surface) { surface.remove(); surface = null; }
     var rt = O().rt(), L = rt && rt.running_layout;
     if (L) { O().unset(L, 'scale'); if (L.scale !== 1) L.scale = 1; }
     var b = O().platform(); if (b) b.enabled = true;
@@ -6946,18 +7693,35 @@ try {
     if (!keepState) O().restart();
   }
 
+  /** Moves the player far off the map and keeps it frozen there. */
+  function park() {
+    var p = O().player(); if (p) O().setPos(p, PARK.x, PARK.y);
+    var b = O().platform(); if (b) { b.enabled = false; b.dx = 0; b.dy = 0; }
+  }
   function stageEditor() {
     if (!ed) return;
-    var st = M.maps.stage(ed.def, FIXED);
+    var st = M.maps.stage(ed.def, FIXED, { editing: true });
     if (!st) return;
     ed.staged = st;
-    var p = O().player();
     if (!ed.cam) ed.cam = { x: FIXED.ox, y: FIXED.oy - 180 };
-    O().setPos(p, FIXED.ox, FIXED.oy - p.height / 2 - 2);
+    park();
     hookEditor();
+    updateUi();
   }
-  function rebuild() { if (ed) { ed.staged = M.maps.stage(ed.def, FIXED); var p = O().player(); if (p) O().setPos(p, FIXED.ox, FIXED.oy - p.height / 2 - 2); } }
-  function change(fn) { ed.undo.push(JSON.stringify(ed.def)); if (ed.undo.length > 80) ed.undo.shift(); fn(); rebuild(); updateUi(); }
+  function rebuild() { if (ed) { ed.staged = M.maps.stage(ed.def, FIXED, { editing: true }); park(); } }
+  /**
+   * Every edit goes through here so it can be undone. opts.merge: edits with the same key in a row
+   * share one undo step (typing in a field). opts.quiet: don't redraw the settings box (keeps focus).
+   */
+  function change(fn, opts) {
+    opts = opts || {};
+    if (!opts.merge || ed.merge !== opts.merge) { ed.undo.push(JSON.stringify(ed.def)); if (ed.undo.length > 80) ed.undo.shift(); }
+    ed.merge = opts.merge || null;
+    fn();
+    rebuild();
+    updateUi(opts.quiet);
+  }
+  function updateUi(quiet) { if (ed && ui()) ui().update(quiet); }
 
   M.on('levelStart', function (name) {
     if (!ed) return;
@@ -6981,7 +7745,7 @@ try {
     }));
     ed.offs.push(O().blockKeys(function (e) { return MOVE_KEYS.indexOf(e.code) !== -1 && !isTyping(e); }));
     var onTick = M.on('tick', function (dt) {
-      if (!ed || !ed.cam) return;
+      if (!ed || !ed.cam || typingEl(document.activeElement)) return;
       var k = O().keys, s = 900 * dt / ed.zoom * (k.ShiftLeft || k.ShiftRight ? 2.5 : 1);
       if (k.KeyA || k.ArrowLeft) ed.cam.x -= s; if (k.KeyD || k.ArrowRight) ed.cam.x += s;
       if (k.KeyW || k.ArrowUp) ed.cam.y -= s; if (k.KeyS || k.ArrowDown) ed.cam.y += s;
@@ -6989,7 +7753,67 @@ try {
     ed.offs.push(onTick);
     ed.offs.push(O().onDraw(drawEditor, 40));
   }
-  function isTyping(e) { var t = e.target; return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'); }
+  function typingEl(t) { return !!(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')); }
+  function isTyping(e) { return typingEl(e.target); }
+
+  // ---------------------------------------------------------------------------
+  // Selection helpers
+  // ---------------------------------------------------------------------------
+  /** The object a selection points at (a piece, the goal, a gem/coin/checkpoint), or null. */
+  function target(s) {
+    var d = ed && ed.def; if (!s || !d) return null;
+    switch (s.kind) {
+      case 'goal': return d.goal || null;
+      case 'gem': return d.gems[s.i] || null;
+      case 'coin': return d.coins[s.i] || null;
+      case 'checkpoint': return d.checkpoints[s.i] || null;
+      case 'piece': return d.pieces[s.i] || null;
+    }
+    return null;
+  }
+  function select(s) { ed.sel = s; ed.merge = null; updateUi(); }
+  /** Removes what a hit/selection points at. Portals that pointed at a deleted portal lose their link. */
+  function removeAt(h) {
+    var d = ed.def;
+    if (h.kind === 'goal') d.goal = null;
+    else if (h.kind === 'gem') d.gems.splice(h.i, 1);
+    else if (h.kind === 'coin') d.coins.splice(h.i, 1);
+    else if (h.kind === 'checkpoint') d.checkpoints.splice(h.i, 1);
+    else {
+      var pc = d.pieces[h.i]; d.pieces.splice(h.i, 1);
+      if (pc && pc.t === 'portal' && typeof pc.id === 'number') d.pieces.forEach(function (q) { if (q.t === 'portal' && q.link === pc.id) delete q.link; });
+    }
+  }
+  function removeSel() {
+    var h = ed.sel; if (!h || !target(h)) return;
+    ed.sel = null; ed.path = null;
+    change(function () { removeAt(h); });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Moving-block path mode
+  // ---------------------------------------------------------------------------
+  function pathPiece() {
+    if (ed.path == null) return null;
+    var pc = ed.def.pieces[ed.path];
+    if (!pc || pc.t !== 'solidmove') { ed.path = null; return null; }
+    pc.path = Array.isArray(pc.path) ? pc.path : [];
+    return pc;
+  }
+  function startPath(i) { ed.path = i; ed.sel = { kind: 'piece', i: i }; ed.portalA = null; ed.merge = null; pathPiece(); updateUi(); }
+  function endPath() { if (ed.path == null) return; ed.path = null; updateUi(); }
+  /** Map point where the block's centre is when it reaches path point k (-1 = its start). */
+  function pathPoint(pc, k) {
+    var q = k < 0 ? { x: 0, y: 0 } : pc.path[k];
+    return { x: pc.x + q.x + pc.w / 2, y: pc.y + q.y + pc.h / 2 };
+  }
+  function pathDotAt(pc, m) {
+    var r = 10 / ed.zoom, found = -1;
+    (pc.path || []).forEach(function (q, k) { var c = pathPoint(pc, k); if (Math.abs(c.x - m.x) <= r && Math.abs(c.y - m.y) <= r) found = k; });
+    return found;
+  }
+  /** Offset that puts the block's centre at (snapped) map point m. */
+  function pathOffset(pc, m) { return { x: snap(m.x - pc.w / 2) - pc.x, y: snap(m.y - pc.h / 2) - pc.y }; }
 
   // ---------------------------------------------------------------------------
   // Mouse → map coordinates and hit testing
@@ -6999,22 +7823,32 @@ try {
     var w = O().toLayer(p.layer, cx, cy); if (!w) return null;
     return { x: w.x - FIXED.ox, y: w.y - FIXED.oy };
   }
-  function hit(m) {
-    var d = ed.def;
-    if (d.goal && Math.abs(m.x - d.goal.x) < 40 && Math.abs(m.y - d.goal.y) < 50) return { kind: 'goal' };
-    for (var g = d.gems.length - 1; g >= 0; g--) if (Math.abs(m.x - d.gems[g].x) < 16 && Math.abs(m.y - d.gems[g].y) < 16) return { kind: 'gem', i: g };
-    for (var c = d.checkpoints.length - 1; c >= 0; c--) { var cp = d.checkpoints[c], cx = cp.x + (cp.w || 64) / 2; if (Math.abs(m.x - cx) < 18 && m.y > cp.y - 46 && m.y < cp.y + 4) return { kind: 'checkpoint', i: c }; }
-    for (var i = d.pieces.length - 1; i >= 0; i--) {
-      var pc = d.pieces[i];
-      if (pc.t === 'spike') { if (Math.abs(m.x - pc.x) < 17 && Math.abs(m.y - pc.y) < 17) return { kind: 'piece', i: i }; }
-      else if (m.x >= pc.x - 2 && m.x <= pc.x + pc.w + 2 && m.y >= pc.y - 8 && m.y <= pc.y + pc.h + 8) return { kind: 'piece', i: i, edge: m.x > pc.x + pc.w - 10 };
+  function hitPiece(pc, i, m) {
+    var b = P().box(pc), tol = 4 / ed.zoom, ty = tol + Math.max(0, (14 - (b.y2 - b.y1)) / 2);
+    if (m.x < b.x1 - tol || m.x > b.x2 + tol || m.y < b.y1 - ty || m.y > b.y2 + ty) return null;
+    var h = { kind: 'piece', i: i };
+    if (isBox(pc.t)) {
+      var ew = Math.min(8 / ed.zoom, (b.x2 - b.x1) / 3), eh = Math.min(8 / ed.zoom, (b.y2 - b.y1) / 3);
+      if (m.x > b.x2 - ew) h.ew = true;
+      if (!FIXED_H[pc.t] && m.y > b.y2 - eh && b.y2 - b.y1 >= 12) h.eh = true;
     }
+    return h;
+  }
+  function hit(m) {
+    var d = ed.def, i, h;
+    for (i = d.coins.length - 1; i >= 0; i--) if (Math.abs(m.x - d.coins[i].x) < 16 && Math.abs(m.y - d.coins[i].y) < 16) return { kind: 'coin', i: i };
+    for (i = d.gems.length - 1; i >= 0; i--) if (Math.abs(m.x - d.gems[i].x) < 16 && Math.abs(m.y - d.gems[i].y) < 16) return { kind: 'gem', i: i };
+    for (i = d.checkpoints.length - 1; i >= 0; i--) { var cp = d.checkpoints[i], cx = cp.x + (cp.w || 64) / 2; if (Math.abs(m.x - cx) < 18 && m.y > cp.y - 46 && m.y < cp.y + 4) return { kind: 'checkpoint', i: i }; }
+    for (i = d.pieces.length - 1; i >= 0; i--) if (AREA.indexOf(d.pieces[i].t) === -1 && (h = hitPiece(d.pieces[i], i, m))) return h;
+    if (d.goal && Math.abs(m.x - d.goal.x) < 40 && m.y > d.goal.y - 190 && m.y < d.goal.y + 10) return { kind: 'goal' };
+    for (i = d.pieces.length - 1; i >= 0; i--) if (AREA.indexOf(d.pieces[i].t) !== -1 && (h = hitPiece(d.pieces[i], i, m))) return h;
     return null;
   }
+  /** The highest platform top just below m (within `below` px). */
   function platformAt(m, below) {
     var best = null;
     ed.def.pieces.forEach(function (pc) {
-      if (pc.t === 'spike') return;
+      if (STAND.indexOf(pc.t) === -1) return;
       if (m.x < pc.x - 4 || m.x > pc.x + pc.w + 4) return;
       var dy = pc.y - m.y;
       if (dy >= -10 && dy <= (below || 60) && (!best || dy < best.dy)) best = { pc: pc, dy: dy };
@@ -7022,50 +7856,123 @@ try {
     return best && best.pc;
   }
 
+  // ---------------------------------------------------------------------------
+  // Placing parts
+  // ---------------------------------------------------------------------------
+  /** Box a 'drag' part gets when dragged from a (snapped) to b. */
+  function rectFor(t, a, b) {
+    var g = ed.grid, bx = snap(b.x), by = snap(b.y);
+    var x1 = Math.min(a.x, bx), x2 = Math.max(a.x + g, bx), y1 = Math.min(a.y, by), y2 = Math.max(a.y, by);
+    if (FIXED_H[t]) return { x: x1, y: a.y, w: Math.max(g, x2 - x1), h: FIXED_H[t] };
+    return { x: x1, y: y1, w: Math.max(g, x2 - x1), h: Math.max(MIN_H[t] || g, y2 - y1) };
+  }
+  function newPiece(t, extra) {
+    var e = P().get(t), pc = { t: t }, k;
+    var def = clone(e ? e.defaults : {});
+    for (k in def) pc[k] = def[k];
+    for (k in extra) pc[k] = extra[k];
+    if (t === 'solidmove') pc.path = pc.path || [];
+    if (t === 'popup') { pc.text = 'Hello!'; pc.once = true; }
+    return pc;
+  }
+  function maxPortalId() {
+    var n = 0;
+    ed.def.pieces.forEach(function (q) { if (q.t === 'portal' && typeof q.id === 'number' && q.id > n) n = q.id; });
+    return n;
+  }
+  function portalById(id) { return ed.def.pieces.filter(function (q) { return q.t === 'portal' && q.id === id; })[0] || null; }
+  /** What a click with a 'click' tool would add at m (without adding it). */
+  function planClick(t, m) {
+    var g = ed.grid, pl, x;
+    switch (t) {
+      case 'spike': case 'spike2': case 'jumpboost':
+        pl = platformAt(m, 60); x = snapDown(m.x) + g / 2;
+        return { kind: 'piece', pc: newPiece(t, { x: Math.round(x), y: pl ? pl.y - 16 : snap(m.y) - 16, w: 32, h: 32 }) };
+      case 'rocketlauncher':
+        pl = platformAt(m, 60);
+        return { kind: 'piece', pc: newPiece(t, { x: snapDown(m.x) + 8, y: pl ? pl.y - 16 : snap(m.y) - 16, w: 64, h: 32 }) };
+      case 'portal':
+        pl = platformAt(m, 80);
+        return { kind: 'piece', pc: newPiece(t, { x: snap(m.x), y: pl ? pl.y - 32 : snap(m.y), w: 8, h: 64 }) };
+      case 'sign':
+        return { kind: 'piece', pc: newPiece(t, { x: snap(m.x) - 100, y: snap(m.y) - 16, w: 200, h: 32, text: 'Text', size: 1 }) };
+      case 'coin': return { kind: 'coin', x: snap(m.x), y: snap(m.y) };
+      case 'gem': return { kind: 'gem', x: snap(m.x), y: snap(m.y) };
+      case 'flag': return { kind: 'goal', x: snap(m.x), y: snap(m.y) };
+      case 'checkpoint':
+        pl = platformAt(m, 80);
+        return { kind: 'checkpoint', c: pl ? { x: pl.x, y: pl.y, w: pl.w } : { x: snap(m.x) - 32, y: snap(m.y), w: 64 } };
+      case 'start':
+        var sx = snap(m.x), sy = snap(m.y), p2 = platformAt({ x: sx, y: sy }, 80);
+        return { kind: 'start', x: sx, y: p2 ? p2.y : sy };
+    }
+    return null;
+  }
+  function placeClick(t, m) {
+    var plan = planClick(t, m), d = ed.def; if (!plan) return;
+    if (plan.kind === 'piece' && t === 'portal') {
+      var A = ed.portalA != null ? portalById(ed.portalA) : null, id = maxPortalId() + 1;
+      ed.sel = null;
+      change(function () { plan.pc.id = id; if (A) { plan.pc.link = A.id; A.link = id; } d.pieces.push(plan.pc); });
+      ed.portalA = A ? null : id;
+      updateUi();
+      return;
+    }
+    if (plan.kind === 'piece') {
+      ed.sel = null;
+      change(function () { d.pieces.push(plan.pc); });
+      if (t === 'sign') { ed.sel = { kind: 'piece', i: d.pieces.length - 1 }; updateUi(); ui() && ui().focus('text'); }
+      return;
+    }
+    if (plan.kind === 'coin') change(function () { d.coins.push({ x: plan.x, y: plan.y }); });
+    else if (plan.kind === 'gem') change(function () { d.gems.push({ x: plan.x, y: plan.y }); });
+    else if (plan.kind === 'goal') change(function () { d.goal = { x: plan.x, y: plan.y }; });
+    else if (plan.kind === 'checkpoint') change(function () { d.checkpoints.push(plan.c); });
+    else if (plan.kind === 'start') {
+      var sx = plan.x, sy = plan.y;
+      ed.sel = null;
+      change(function () {
+        [d.pieces, d.gems, d.coins, d.checkpoints].forEach(function (list) { list.forEach(function (p) { p.x -= sx; p.y -= sy; }); });
+        if (d.goal) { d.goal.x -= sx; d.goal.y -= sy; }
+      });
+      ed.cam.x -= sx; ed.cam.y -= sy;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer input on the editor surface
+  // ---------------------------------------------------------------------------
   function onDown(e) {
     if (!ed || !ed.staged) return;
     e.preventDefault(); e.stopPropagation();
+    if (typingEl(document.activeElement)) document.activeElement.blur();
+    ed.merge = null;
     var m = toMap(e.clientX, e.clientY); if (!m) return;
-    surface.setPointerCapture(e.pointerId);
+    try { surface.setPointerCapture(e.pointerId); } catch (err) { /* synthetic event */ }
+    var pp = pathPiece(), d = ed.def, k;
+    if (e.button === 2 && pp && (k = pathDotAt(pp, m)) >= 0) { change(function () { pp.path.splice(k, 1); }); return; }
     if (e.button === 1 || e.button === 2) { ed.drag = { pan: true, sx: e.clientX, sy: e.clientY, cx: ed.cam.x, cy: ed.cam.y }; return; }
-    var t = ed.tool, d = ed.def;
-    if (t === 'platform' || t === 'thin') { ed.drag = { draw: true, a: { x: snapDown(m.x), y: snap(m.y) }, b: m }; return; }
+    if (pp) {
+      k = pathDotAt(pp, m);
+      if (k >= 0) ed.drag = { dot: k, before: JSON.stringify(d) };
+      else { var off = pathOffset(pp, m); change(function () { pp.path.push(off); }); }
+      return;
+    }
+    var t = ed.tool, cat = P().get(t);
     if (t === 'move') {
       var h = hit(m); ed.sel = h;
-      if (h) ed.drag = { move: true, h: h, start: m, before: JSON.stringify(d), orig: JSON.parse(JSON.stringify(h.kind === 'goal' ? d.goal : h.kind === 'gem' ? d.gems[h.i] : h.kind === 'checkpoint' ? d.checkpoints[h.i] : d.pieces[h.i])) };
+      if (h) ed.drag = { move: true, h: h, start: m, before: JSON.stringify(d), orig: clone(target(h)) };
       updateUi(); return;
     }
     if (t === 'erase') {
       var he = hit(m); if (!he) return;
-      change(function () {
-        if (he.kind === 'goal') d.goal = null; else if (he.kind === 'gem') d.gems.splice(he.i, 1);
-        else if (he.kind === 'checkpoint') d.checkpoints.splice(he.i, 1); else d.pieces.splice(he.i, 1);
-      });
+      ed.sel = null; ed.path = null;
+      change(function () { removeAt(he); });
       return;
     }
-    if (t === 'spike') {
-      var pl = platformAt(m, 60), sx = snapDown(m.x) + ed.grid / 2;
-      change(function () { d.pieces.push({ t: 'spike', x: Math.round(sx), y: pl ? pl.y - 16 : snap(m.y) - 16, w: 32, h: 32 }); });
-      return;
-    }
-    if (t === 'checkpoint') {
-      var pc = platformAt(m, 80);
-      change(function () { d.checkpoints.push(pc ? { x: pc.x, y: pc.y, w: pc.w } : { x: snap(m.x) - 32, y: snap(m.y), w: 64 }); });
-      return;
-    }
-    if (t === 'gem') { change(function () { d.gems.push({ x: snap(m.x), y: snap(m.y) }); }); return; }
-    if (t === 'goal') { change(function () { d.goal = { x: snap(m.x), y: snap(m.y) }; }); return; }
-    if (t === 'start') {
-      var sxp = snap(m.x), syp = snap(m.y);
-      var pl2 = platformAt({ x: sxp, y: syp }, 80); if (pl2) syp = pl2.y;
-      change(function () {
-        d.pieces.forEach(function (p) { p.x -= sxp; p.y -= syp; });
-        d.gems.forEach(function (p) { p.x -= sxp; p.y -= syp; });
-        d.checkpoints.forEach(function (p) { p.x -= sxp; p.y -= syp; });
-        if (d.goal) { d.goal.x -= sxp; d.goal.y -= syp; }
-      });
-      ed.cam.x -= sxp; ed.cam.y -= syp;
-    }
+    if (t === 'shape') { ed.drag = { shape: true, a: { x: snap(m.x), y: snap(m.y) }, b: m }; return; }
+    if (cat && cat.kind === 'drag') { ed.drag = { draw: true, t: t, a: { x: snapDown(m.x), y: snap(m.y) }, b: m }; return; }
+    placeClick(t, m);
   }
   function onMove(e) {
     if (!ed) return;
@@ -7073,31 +7980,41 @@ try {
     var dr = ed.drag; if (!dr) return;
     if (dr.pan) { ed.cam.x = dr.cx - (e.clientX - dr.sx) / ed.zoom; ed.cam.y = dr.cy - (e.clientY - dr.sy) / ed.zoom; return; }
     if (!m) return;
-    if (dr.draw) { dr.b = m; return; }
+    if (dr.draw || dr.shape) { dr.b = m; return; }
+    if (dr.dot != null) {
+      var pp = pathPiece(); if (!pp || !pp.path[dr.dot]) return;
+      var off = pathOffset(pp, m), q = pp.path[dr.dot];
+      if (q.x !== off.x || q.y !== off.y) { q.x = off.x; q.y = off.y; dr.moved = true; }
+      return;
+    }
     if (dr.move) {
-      var d = ed.def, h = dr.h, dx = snap(m.x - dr.start.x), dy = snap(m.y - dr.start.y), o = dr.orig;
-      if (h.kind === 'goal') { d.goal.x = o.x + dx; d.goal.y = o.y + dy; }
-      else if (h.kind === 'gem') { d.gems[h.i].x = o.x + dx; d.gems[h.i].y = o.y + dy; }
-      else if (h.kind === 'checkpoint') { d.checkpoints[h.i].x = o.x + dx; d.checkpoints[h.i].y = o.y + dy; }
-      else {
-        var pc = d.pieces[h.i];
-        if (h.edge && pc.t !== 'spike') pc.w = Math.max(ed.grid, o.w + dx);
-        else { pc.x = o.x + dx; pc.y = o.y + dy; }
-      }
-      dr.moved = true;
+      var h = dr.h, dx = snap(m.x - dr.start.x), dy = snap(m.y - dr.start.y), o = dr.orig, tg = target(h);
+      if (!tg) return;
+      if (h.ew || h.eh) {
+        if (h.ew) tg.w = Math.max(ed.grid, o.w + dx);
+        if (h.eh) tg.h = Math.max(MIN_H[tg.t] || 8, o.h + dy);
+      } else { tg.x = o.x + dx; tg.y = o.y + dy; }
+      if (dx || dy) dr.moved = true;
     }
   }
   function onUp() {
     if (!ed || !ed.drag) return;
-    var dr = ed.drag; ed.drag = null;
+    var dr = ed.drag, d = ed.def; ed.drag = null;
     if (dr.draw) {
-      var a = dr.a, b = dr.b, x1 = Math.min(a.x, snap(b.x)), x2 = Math.max(a.x + ed.grid, snap(b.x));
-      var thin = ed.tool === 'thin';
-      change(function () { ed.def.pieces.push({ t: thin ? 'jumpthrough' : 'solid', x: x1, y: a.y, w: Math.max(ed.grid, x2 - x1), h: thin ? 8 : 12 }); });
-    } else if (dr.move && dr.moved) {
-      ed.undo.push(dr.before); rebuild(); updateUi();
+      var pc = newPiece(dr.t, rectFor(dr.t, dr.a, dr.b));
+      ed.sel = null;
+      change(function () { d.pieces.push(pc); });
+      if (dr.t === 'solidmove') startPath(d.pieces.length - 1);
+      else if (dr.t === 'popup') select({ kind: 'piece', i: d.pieces.length - 1 });
+    } else if (dr.shape) {
+      var made = I.shapes ? I.shapes.build(ed.shape, dr.a, dr.b, shapeCtx()) : [];
+      if (made.length) change(function () { made.forEach(function (p) { d.pieces.push(p); }); });
+    } else if ((dr.move || dr.dot != null) && dr.moved) {
+      ed.undo.push(dr.before); if (ed.undo.length > 80) ed.undo.shift();
+      rebuild(); updateUi();
     }
   }
+  function shapeCtx() { return { grid: ed.grid, snap: snap, platformAt: platformAt, newPiece: newPiece }; }
   function onWheel(e) {
     if (!ed || !ed.cam) return;
     e.preventDefault(); e.stopPropagation();
@@ -7106,63 +8023,124 @@ try {
     var rt = O().rt(); if (rt && rt.running_layout) rt.running_layout.scale = ed.zoom;
     var after = toMap(e.clientX, e.clientY);
     if (before && after) { ed.cam.x += before.x - after.x; ed.cam.y += before.y - after.y; }
-    updateUi();
+    updateUi(true);
   }
 
   // ---------------------------------------------------------------------------
-  // Drawing (grid, start, markers, previews, selection)
+  // Drawing (grid, start, part overlays, paths, previews, selection)
   // ---------------------------------------------------------------------------
+  var ARROW = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
   function drawEditor(g, info) {
     if (!ed || !ed.staged || !info.player) return;
-    var o = O(), L = info.player.layer, ox = FIXED.ox, oy = FIXED.oy;
+    var o = O(), L = info.player.layer, ox = FIXED.ox, oy = FIXED.oy, z = ed.zoom, d = ed.def;
+    function S(x, y) { return o.toScreen(L, ox + x, oy + y); }
+    function R(b) { var a = S(b.x1, b.y1), c = S(b.x2, b.y2); return a && c ? { x: a.x, y: a.y, w: c.x - a.x, h: c.y - a.y } : null; }
+    function boxOf(x, y, w, h) { return { x1: x, y1: y, x2: x + w, y2: y + h }; }
+    function label(text, x, y, color, align) { g.font = '700 11px system-ui,sans-serif'; g.textAlign = align || 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(text, x, y); g.fillStyle = color || '#fff'; g.fillText(text, x, y); }
     var tl = o.toLayer(L, 0, 0), br = o.toLayer(L, info.width, info.height);
     if (tl && br) {
-      var step = ed.grid; while (step * ed.zoom < 12) step *= 2;
+      var step = ed.grid; while (step * z < 12) step *= 2;
       g.strokeStyle = 'rgba(80,90,120,.18)'; g.lineWidth = 1;
       for (var x = Math.floor((tl.x - ox) / step) * step; x <= br.x - ox; x += step) { var s = o.toScreen(L, ox + x, 0); g.beginPath(); g.moveTo(s.x, 0); g.lineTo(s.x, info.height); g.stroke(); }
       for (var y = Math.floor((tl.y - oy) / step) * step; y <= br.y - oy; y += step) { var s2 = o.toScreen(L, 0, oy + y); g.beginPath(); g.moveTo(0, s2.y); g.lineTo(info.width, s2.y); g.stroke(); }
     }
-    // start marker
-    var st = o.toScreen(L, ox, oy);
-    if (st) { g.fillStyle = '#3ee08f'; g.font = '800 12px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText('START', st.x, st.y - 76); g.strokeStyle = '#3ee08f'; g.lineWidth = 2; g.setLineDash([4, 4]); g.strokeRect(st.x - 16 * ed.zoom, st.y - 64 * ed.zoom, 32 * ed.zoom, 64 * ed.zoom); g.setLineDash([]); }
-    M.maps.drawMarkers(g, L, { x: ox, y: oy }, ed.def, null);
-    // thin platforms are hard to see: outline them
-    ed.def.pieces.forEach(function (pc, i) {
-      var sel = ed.sel && ed.sel.kind === 'piece' && ed.sel.i === i;
-      if (pc.t !== 'jumpthrough' && !sel) return;
-      var a = pc.t === 'spike' ? o.toScreen(L, ox + pc.x - 16, oy + pc.y - 16) : o.toScreen(L, ox + pc.x, oy + pc.y);
-      var b = pc.t === 'spike' ? o.toScreen(L, ox + pc.x + 16, oy + pc.y + 16) : o.toScreen(L, ox + pc.x + pc.w, oy + pc.y + pc.h);
-      if (!a || !b) return;
-      g.strokeStyle = sel ? '#ffd166' : 'rgba(34,211,238,.7)'; g.lineWidth = sel ? 2.5 : 1.5; g.setLineDash(sel ? [] : [5, 4]);
-      g.strokeRect(a.x - 2, a.y - 2, b.x - a.x + 4, b.y - a.y + 4); g.setLineDash([]);
+    // start marker: a player-sized dashed box standing on map (0,0)
+    var st = R(boxOf(-16, -64, 32, 64));
+    if (st) {
+      g.fillStyle = 'rgba(62,224,143,.12)'; g.fillRect(st.x, st.y, st.w, st.h);
+      g.strokeStyle = '#3ee08f'; g.lineWidth = 2; g.setLineDash([5, 4]); g.strokeRect(st.x, st.y, st.w, st.h); g.setLineDash([]);
+      label('START', st.x + st.w / 2, st.y - 6, '#3ee08f');
+    }
+    M.maps.drawMarkers(g, L, { x: ox, y: oy }, d, null);
+    // overlays for parts that are hard (or impossible) to see while editing
+    d.pieces.forEach(function (pc, i) {
+      var r = R(P().box(pc)); if (!r) return;
+      if (pc.t === 'jumpthrough') { g.strokeStyle = 'rgba(34,211,238,.7)'; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.strokeRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4); g.setLineDash([]); }
+      else if (pc.t === 'gravityzone') {
+        g.fillStyle = 'rgba(124,92,255,.16)'; g.fillRect(r.x, r.y, r.w, r.h);
+        g.strokeStyle = 'rgba(124,92,255,.8)'; g.lineWidth = 1.5; g.strokeRect(r.x, r.y, r.w, r.h);
+        var v = ARROW[pc.dir] || ARROW.up, cx = r.x + r.w / 2, cy = r.y + r.h / 2, len = Math.max(10, Math.min(r.w, r.h) * 0.3);
+        g.strokeStyle = '#c9b8ff'; g.fillStyle = '#c9b8ff'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(cx - v[0] * len, cy - v[1] * len); g.lineTo(cx + v[0] * len, cy + v[1] * len); g.stroke();
+        var tx = cx + v[0] * len, ty = cy + v[1] * len, hs = 9;
+        g.beginPath(); g.moveTo(tx + v[0] * hs, ty + v[1] * hs); g.lineTo(tx - v[1] * hs, ty + v[0] * hs); g.lineTo(tx + v[1] * hs, ty - v[0] * hs); g.closePath(); g.fill();
+        label('Gravity ' + (pc.dir || 'up'), cx, r.y + 14, '#c9b8ff');
+      } else if (pc.t === 'popup') {
+        g.fillStyle = 'rgba(255,209,102,.08)'; g.fillRect(r.x, r.y, r.w, r.h);
+        g.strokeStyle = 'rgba(255,209,102,.85)'; g.lineWidth = 1.5; g.setLineDash([6, 4]); g.strokeRect(r.x, r.y, r.w, r.h); g.setLineDash([]);
+        var txt = String(pc.text || ''); if (txt.length > 28) txt = txt.slice(0, 27) + '…';
+        label('💬 ' + txt, r.x + 6, r.y + 15, '#ffd166', 'left');
+      } else if (pc.t === 'sign') { g.strokeStyle = 'rgba(70,80,110,.45)'; g.lineWidth = 1; g.setLineDash([2, 3]); g.strokeRect(r.x, r.y, r.w, r.h); g.setLineDash([]); }
+      else if (pc.t === 'portal') label('#' + (pc.id != null ? pc.id : '?') + (typeof pc.link === 'number' ? ' → ' + pc.link : ''), r.x + r.w / 2, r.y - 5, ed.portalA === pc.id ? '#ffd166' : '#9ae6ff');
+      else if (pc.t === 'solidmove') drawPath(pc, ed.path === i || (ed.sel && ed.sel.kind === 'piece' && ed.sel.i === i));
     });
-    // drawing preview
+    // selection
+    var sel = ed.sel, tg = target(sel);
+    if (tg) {
+      var sb = sel.kind === 'piece' ? P().box(tg) : sel.kind === 'goal' ? boxOf(tg.x - 40, tg.y - 190, 80, 200) : sel.kind === 'checkpoint' ? boxOf(tg.x, tg.y - 44, tg.w || 64, 48) : boxOf(tg.x - 16, tg.y - 16, 32, 32);
+      var sr = R(sb);
+      if (sr) {
+        g.strokeStyle = '#ffd166'; g.lineWidth = 2.5; g.strokeRect(sr.x - 3, sr.y - 3, sr.w + 6, sr.h + 6);
+        if (sel.kind === 'piece' && isBox(tg.t)) {
+          g.fillStyle = '#ffd166';
+          g.fillRect(sr.x + sr.w - 1, sr.y + sr.h / 2 - 5, 6, 10);
+          if (!FIXED_H[tg.t]) g.fillRect(sr.x + sr.w / 2 - 5, sr.y + sr.h - 1, 10, 6);
+        }
+        if (sel.kind === 'piece' && tg.t === 'portal' && typeof tg.link === 'number') {
+          var other = portalById(tg.link), a1 = S(tg.x, tg.y), a2 = other && S(other.x, other.y);
+          if (a1 && a2) { g.strokeStyle = 'rgba(154,230,255,.8)'; g.lineWidth = 2; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(a1.x, a1.y); g.lineTo(a2.x, a2.y); g.stroke(); g.setLineDash([]); }
+        }
+        if (sel.kind === 'piece' && tg.t === 'rocketlauncher') {
+          var c0 = S(tg.x, tg.y); if (c0) { g.strokeStyle = 'rgba(255,77,109,.6)'; g.lineWidth = 1.5; g.setLineDash([4, 6]); g.beginPath(); g.arc(c0.x, c0.y, (tg.range || 300) * z, 0, 6.283); g.stroke(); g.setLineDash([]); }
+        }
+      }
+    }
+    // previews
     var dr = ed.drag;
     if (dr && dr.draw) {
-      var x1 = Math.min(dr.a.x, snap(dr.b.x)), x2 = Math.max(dr.a.x + ed.grid, snap(dr.b.x));
-      var p1 = o.toScreen(L, ox + x1, oy + dr.a.y), p2 = o.toScreen(L, ox + x2, oy + dr.a.y + (ed.tool === 'thin' ? 8 : 12));
-      if (p1 && p2) { g.fillStyle = 'rgba(124,92,255,.5)'; g.fillRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y); g.fillStyle = '#fff'; g.font = '700 11px system-ui'; g.textAlign = 'left'; g.fillText(Math.round(x2 - x1) + 'px', p2.x + 6, p2.y); }
+      var rc = rectFor(dr.t, dr.a, dr.b), pr = R(boxOf(rc.x, rc.y, rc.w, rc.h));
+      if (pr) { g.fillStyle = 'rgba(124,92,255,.5)'; g.fillRect(pr.x, pr.y, pr.w, pr.h); label(rc.w + '×' + rc.h, pr.x + pr.w + 6, pr.y + pr.h, '#fff', 'left'); }
     }
-    // hover ghost
-    if (!dr && ed.hover && (ed.tool === 'spike' || ed.tool === 'gem' || ed.tool === 'goal')) {
-      var hp = o.toScreen(L, ox + (ed.tool === 'spike' ? snapDown(ed.hover.x) + ed.grid / 2 : snap(ed.hover.x)), oy + snap(ed.hover.y));
-      if (hp) { g.globalAlpha = 0.5; g.fillStyle = '#fff'; g.beginPath(); g.arc(hp.x, hp.y, 6, 0, 6.283); g.fill(); g.globalAlpha = 1; }
+    if (dr && dr.shape && I.shapes) {
+      var made = I.shapes.build(ed.shape, dr.a, dr.b, shapeCtx());
+      g.fillStyle = 'rgba(124,92,255,.5)';
+      made.forEach(function (p) { var r2 = R(P().box(p)); if (r2) g.fillRect(r2.x, r2.y, r2.w, r2.h); });
+      var lb = S(snap(dr.b.x), snap(dr.b.y)); if (lb) label(made.length + ' pieces', lb.x + 8, lb.y - 8, '#fff', 'left');
+    }
+    if (!dr && ed.hover && ed.path == null) {
+      var plan = P().get(ed.tool) && P().get(ed.tool).kind === 'click' ? planClick(ed.tool, ed.hover) : null;
+      if (plan && plan.kind === 'piece') { var hr = R(P().box(plan.pc)); if (hr) { g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(hr.x, hr.y, hr.w, hr.h); } }
+      else if (plan) {
+        var hp = plan.kind === 'checkpoint' ? S(plan.c.x + plan.c.w / 2, plan.c.y) : S(plan.x, plan.y);
+        if (hp) { g.globalAlpha = 0.5; g.fillStyle = '#fff'; g.beginPath(); g.arc(hp.x, hp.y, 6, 0, 6.283); g.fill(); g.globalAlpha = 1; }
+      }
+    }
+    function drawPath(pc, strong) {
+      var path = Array.isArray(pc.path) ? pc.path : [];
+      if (!path.length && !strong) return;
+      var pts = [pathPoint(pc, -1)].concat(path.map(function (q, k) { return pathPoint(pc, k); })).map(function (p) { return S(p.x, p.y); });
+      if (pts.some(function (p) { return !p; })) return;
+      g.strokeStyle = strong ? '#ffd166' : 'rgba(255,209,102,.45)'; g.lineWidth = strong ? 2.5 : 1.5;
+      g.beginPath(); pts.forEach(function (p, k) { if (k) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }); g.stroke();
+      if (pc.mode === 'loop' && pts.length > 2) { g.setLineDash([5, 5]); g.beginPath(); g.moveTo(pts[pts.length - 1].x, pts[pts.length - 1].y); g.lineTo(pts[0].x, pts[0].y); g.stroke(); g.setLineDash([]); }
+      path.forEach(function (q, k) {
+        var p = pts[k + 1];
+        if (strong) {
+          var gr = R(boxOf(pc.x + q.x, pc.y + q.y, pc.w, pc.h));
+          if (gr) { g.strokeStyle = 'rgba(255,209,102,.5)'; g.lineWidth = 1; g.setLineDash([4, 4]); g.strokeRect(gr.x, gr.y, gr.w, gr.h); g.setLineDash([]); }
+        }
+        g.fillStyle = '#ffd166'; g.beginPath(); g.arc(p.x, p.y, strong ? 9 : 4, 0, 6.283); g.fill();
+        if (strong) { g.fillStyle = '#1a1300'; g.font = '800 11px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(k + 1), p.x, p.y + 0.5); g.textBaseline = 'alphabetic'; }
+      });
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Toolbar UI
+  // Input surface (the panels live in mapeditor-ui.js)
   // ---------------------------------------------------------------------------
-  var ui = null, surface = null;
-  function btn(label, title, onclick, extra) {
-    var b = document.createElement('button');
-    b.textContent = label; b.title = title || '';
-    b.style.cssText = 'border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#eef0fb;border-radius:8px;padding:6px 9px;font:600 12px system-ui,sans-serif;cursor:pointer;white-space:nowrap;' + (extra || '');
-    b.addEventListener('click', function (e) { e.stopPropagation(); onclick(); });
-    return b;
-  }
-  function ensureUi() {
-    if (ui) return updateUi();
+  var surface = null;
+  function ensureSurface() {
+    if (surface) return;
     surface = document.createElement('div');
     surface.setAttribute('data-ovo-ui', '');
     surface.style.cssText = 'position:fixed;inset:0;z-index:2147483550;cursor:crosshair;touch-action:none';
@@ -7173,51 +8151,35 @@ try {
     surface.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ['mousedown', 'mouseup', 'click'].forEach(function (t) { surface.addEventListener(t, function (e) { e.stopPropagation(); }); });
     document.body.appendChild(surface);
+  }
 
-    ui = document.createElement('div');
-    ui.setAttribute('data-ovo-ui', '');
-    ui.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483620;display:flex;flex-direction:column;gap:6px;align-items:center;font:13px system-ui,sans-serif;color:#eef0fb;max-width:96vw';
-    ['mousedown', 'mouseup', 'click', 'pointerdown', 'wheel', 'keydown', 'keyup'].forEach(function (t) { ui.addEventListener(t, function (e) { e.stopPropagation(); }); });
-    document.body.appendChild(ui);
+  // ---------------------------------------------------------------------------
+  // Commands (top bar / keys)
+  // ---------------------------------------------------------------------------
+  function setTool(t) {
+    if (!ed) return;
+    ed.tool = t; ed.portalA = null; ed.path = null; ed.merge = null;
+    if (t !== 'move') ed.sel = null;
     updateUi();
   }
-  function updateUi() {
-    if (!ui || !ed) return;
-    ui.textContent = '';
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;background:rgba(13,15,24,.92);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:8px 10px;box-shadow:0 10px 30px rgba(0,0,0,.5)';
-    var name = document.createElement('input');
-    name.value = ed.def.name; name.placeholder = 'Map name';
-    name.style.cssText = 'width:130px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:6px 8px;font:600 12px system-ui';
-    name.addEventListener('input', function () { ed.def.name = name.value.slice(0, 40); });
-    bar.appendChild(name);
-    TOOLS.forEach(function (t) {
-      var on = ed.tool === t[0];
-      bar.appendChild(btn(t[1], t[2] + ' (' + t[3] + ')', function () { ed.tool = t[0]; updateUi(); }, on ? 'background:linear-gradient(90deg,#7c5cff,#22d3ee);border-color:transparent' : ''));
-    });
-    var grid = document.createElement('select');
-    grid.style.cssText = 'background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:5px;font:600 12px system-ui';
-    [8, 16, 32, 64].forEach(function (g) { var o = document.createElement('option'); o.value = g; o.textContent = 'Grid ' + g; if (g === ed.grid) o.selected = true; grid.appendChild(o); });
-    grid.addEventListener('change', function () { ed.grid = Number(grid.value); });
-    bar.appendChild(grid);
-    bar.appendChild(btn('↶', 'Undo (Ctrl+Z)', undo));
-    bar.appendChild(btn('▶ Test', 'Play your map (Esc comes back here)', test, 'background:#16a34a;border-color:transparent'));
-    bar.appendChild(btn('💾 Save', 'Save to My maps', save));
-    bar.appendChild(btn('📋 Code', 'Copy a share code', copyCode));
-    bar.appendChild(btn('🗑', 'Delete everything', function () { if (window.confirm('Clear the whole map?')) change(function () { ed.def.pieces = []; ed.def.gems = []; ed.def.checkpoints = []; ed.def.goal = null; }); }));
-    bar.appendChild(btn('✕ Exit', 'Leave the editor', function () { close(false); }));
-    ui.appendChild(bar);
-    var tip = document.createElement('div');
-    tip.style.cssText = 'background:rgba(13,15,24,.8);border-radius:9px;padding:4px 10px;font-size:11.5px;color:#9aa3bd';
-    var help = { move: 'Drag things to move them · drag a platform’s right end to resize', platform: 'Click and drag to draw a platform', thin: 'Click and drag to draw a thin platform you can jump up through', spike: 'Click on a platform to put a spike on it', checkpoint: 'Click a platform to make it a checkpoint', gem: 'Click to place a gem', start: 'Click where the player should start', goal: 'Click to place the finish trophy', erase: 'Click anything to delete it' };
-    tip.textContent = help[ed.tool] + ' · Right-drag / WASD: move · Wheel: zoom (' + Math.round(ed.zoom * 100) + '%) · ' + ed.def.pieces.length + ' pieces';
-    ui.appendChild(tip);
+  function setShape(s) { if (!ed) return; ed.shape = s; ed.tool = 'shape'; ed.portalA = null; ed.path = null; ed.sel = null; updateUi(); }
+  function undo() {
+    if (!ed || !ed.undo.length) return;
+    ed.def = JSON.parse(ed.undo.pop()); ed.merge = null; ed.portalA = null;
+    if (!target(ed.sel)) ed.sel = null;
+    pathPiece();
+    rebuild(); updateUi();
   }
-  function undo() { if (!ed || !ed.undo.length) return; ed.def = JSON.parse(ed.undo.pop()); ed.sel = null; rebuild(); updateUi(); }
+  function clearAll() {
+    if (!window.confirm('Clear the whole map?')) return;
+    ed.sel = null; ed.path = null; ed.portalA = null;
+    change(function () { ed.def.pieces = []; ed.def.gems = []; ed.def.checkpoints = []; ed.def.coins = []; ed.def.goal = null; });
+  }
   function save() {
-    if (!ed.def.goal) M.notify('Map editor', 'Tip: add a 🏆 goal so the map can be finished', 'info');
+    if (!ed.def.goal) M.notify('Map editor', 'Tip: add a flag so the map can be finished', 'info');
     var saved = M.maps.save(ed.def); ed.def.id = saved.id;
     M.notify('Map saved', saved.name + ' · find it in Maps → My maps', 'on');
+    return saved;
   }
   function copyCode() {
     var c = M.maps.toCode(ed.def);
@@ -7227,25 +8189,55 @@ try {
     var d = M.maps.clean(ed.def); d.id = ed.def.id;
     if (!d.pieces.length) return M.notify('Map editor', 'Add a platform first', 'error');
     M.maps._lastEdit = ed.def;
+    var token = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    d._editToken = token;
+    session = { token: token, ed: ed };
     M.maps.play(d, { test: true });
+  }
+  /** Help line under the top bar. */
+  function status() {
+    if (!ed) return '';
+    if (ed.path != null) return 'Path: click to add a point · drag a dot to move it · right-click a dot to delete it · Enter, Esc or Done to finish';
+    if (ed.portalA != null) return 'Click where the other portal goes (Esc to stop)';
+    var e = P().get(ed.tool), help;
+    if (ed.tool === 'move') help = 'Click to select · drag to move · drag the right or bottom edge to resize';
+    else if (ed.tool === 'erase') help = 'Click anything to delete it';
+    else if (ed.tool === 'shape') help = I.shapes ? I.shapes.help(ed.shape) : '';
+    else if (ed.tool === 'portal') help = 'Click to place a portal, then click again for its partner';
+    else if (ed.tool === 'solidmove') help = 'Drag to draw a moving block, then click to add its path';
+    else if (ed.tool === 'start') help = 'Click where the player should start';
+    else if (e) help = (e.kind === 'drag' ? 'Drag to draw: ' : 'Click to place: ') + e.name;
+    return help + ' · Right-drag / WASD: move · Wheel: zoom (' + Math.round(ed.zoom * 100) + '%) · ' + ed.def.pieces.length + ' pieces';
   }
 
   window.addEventListener('keydown', function (e) {
     if (!ed || isTyping(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undo(); return; }
-    var t = TOOLS.filter(function (x) { return 'Digit' + x[3] === e.code; })[0];
-    if (t && !e.shiftKey && !e.ctrlKey) { ed.tool = t[0]; updateUi(); e.stopPropagation(); return; }
-    if ((e.code === 'Delete' || e.code === 'Backspace') && ed.sel) {
-      var h = ed.sel; ed.sel = null;
-      change(function () { var d = ed.def; if (h.kind === 'goal') d.goal = null; else if (h.kind === 'gem') d.gems.splice(h.i, 1); else if (h.kind === 'checkpoint') d.checkpoints.splice(h.i, 1); else d.pieces.splice(h.i, 1); });
+    if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'NumpadEnter') {
+      if (ed.path != null) { endPath(); e.preventDefault(); e.stopPropagation(); return; }
+      if (e.code === 'Escape' && ed.portalA != null) { ed.portalA = null; updateUi(); e.stopPropagation(); return; }
+      if (e.code === 'Escape' && ed.sel) { select(null); e.stopPropagation(); return; }
+      return;
     }
+    var t = KEYS[e.code];
+    if (t && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { setTool(t); e.stopPropagation(); return; }
+    if ((e.code === 'Delete' || e.code === 'Backspace') && ed.sel) { e.preventDefault(); removeSel(); }
   }, true);
 
-  M.maps.editor = { open: open, close: close, isOpen: function () { return !!ed; } };
+  // Internal API for mapeditor-ui.js and mapeditor-shapes.js
+  I.ed = function () { return ed; };
+  I.FIXED = FIXED; I.PARK = PARK; I.KEYS = KEYS; I.ANGLED = ANGLED; I.FIXED_H = FIXED_H;
+  I.change = change; I.target = target; I.select = select; I.removeSel = removeSel; I.isBox = isBox;
+  I.setTool = setTool; I.setShape = setShape; I.undo = undo; I.clearAll = clearAll; I.save = save; I.copyCode = copyCode; I.test = test;
+  I.startPath = startPath; I.endPath = endPath; I.status = status; I.portalById = portalById; I.updateUi = updateUi;
+  I.hit = hit; I.toMap = toMap; I.rectFor = rectFor; I.planClick = planClick; I.platformAt = platformAt; I.shapeCtx = shapeCtx;
+  I.close = function () { close(false); };
+
+  M.maps.editor = { open: open, close: close, isOpen: function () { return !!ed; }, _: I };
 
   M.register({
     id: 'map-editor', name: 'Map Editor', category: CAT, kind: 'action',
-    description: 'Build your own map: draw platforms, add spikes, checkpoints, gems, a start and a goal. Test it, save it, share it as a code.',
+    description: 'Build your own map with every OvO part: blocks, spikes, launchers, portals, gravity zones, moving blocks, coins, signs and pop-ups. Test it, save it, share it as a code.',
     onRun: function () { open(M.maps._lastEdit || null); }
   });
 
@@ -7261,8 +8253,8 @@ try {
       var d = L[id], best = M.maps.best(id);
       rows.appendChild(h('div', { class: 'listrow' }, [
         h('div', { class: 'grow' }, [h('b', { text: d.name }), h('small', { text: d.pieces.length + ' pieces' + (d.goal ? '' : ' · no goal') + (best ? ' · PB ' + best.toFixed(2) + 's' : '') })]),
-        h('button', { class: 'btn pri', text: '▶ Play', onclick: function () { M.client.close(); var c = JSON.parse(JSON.stringify(d)); c.id = id; M.maps.play(c); } }),
-        h('button', { class: 'btn', text: 'Edit', onclick: function () { var c = JSON.parse(JSON.stringify(d)); c.id = id; open(c); } }),
+        h('button', { class: 'btn pri', text: '▶ Play', onclick: function () { M.client.close(); var c = clone(d); c.id = id; M.maps.play(c); } }),
+        h('button', { class: 'btn', text: 'Edit', onclick: function () { var c = clone(d); c.id = id; open(c); } }),
         h('button', { class: 'btn', text: 'Copy code', onclick: function () { var c = M.maps.toCode(d); try { navigator.clipboard.writeText(c); M.notify('Map code copied', d.name, 'info'); } catch (e) { window.prompt('Copy this code:', c); } } }),
         h('button', { class: 'btn bad', text: 'Delete', onclick: function () { if (window.confirm('Delete ' + d.name + '?')) { M.maps.remove(id); ui2.render(); } } })
       ]));
@@ -7286,6 +8278,2549 @@ try {
     ]));
   }
   if (M.client && M.client.addExtra) M.client.addExtra('Maps', panel);
+})();
+
+})();
+
+// ----- mods/mapeditor-shapes.js -----
+;(function(){
+// OvO Client - Map editor shapes: stairs, box room, ring, spike row and jump-through stairs.
+// Each shape is made of ordinary pieces and is added in one edit (one undo step).
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var I = M.maps && M.maps.editor && M.maps.editor._;
+  if (!I) return;
+
+  var LIST = [
+    { id: 'stairs', icon: '📶', name: 'Stairs', help: 'Drag diagonally: solid steps rising toward where you let go' },
+    { id: 'room', icon: '⬜', name: 'Box room', help: 'Drag a rectangle: a hollow box with 16 px walls' },
+    { id: 'ring', icon: '⭕', name: 'Ring', help: 'Drag out from the centre to set the size of the ring' },
+    { id: 'spikes', icon: '▲', name: 'Spike row', help: 'Drag along a platform: a spike every 32 px on top of it' },
+    { id: 'thrustairs', icon: '┅', name: 'Jump-through stairs', help: 'Drag diagonally: jump-through steps rising toward where you let go' }
+  ];
+  var MAX = 300;
+
+  /** Steps of one grid cell rise, going from a toward b (snapped points). */
+  function stairs(t, h, a, b, c) {
+    var g = c.grid, bx = c.snap(b.x), by = c.snap(b.y);
+    var W = Math.abs(bx - a.x), H = Math.abs(by - a.y), sx = bx >= a.x ? 1 : -1, up = by <= a.y;
+    var n = Math.max(1, Math.min(MAX, Math.round(H / g)));
+    var sw = Math.max(g, Math.round(W / n / g) * g), out = [];
+    for (var i = 0; i < n; i++) {
+      out.push(c.newPiece(t, {
+        x: sx > 0 ? a.x + i * sw : a.x - (i + 1) * sw,
+        y: up ? a.y - (i + 1) * g : a.y + i * g,
+        w: sw, h: h || g
+      }));
+    }
+    return out;
+  }
+  function room(a, b, c) {
+    var bx = c.snap(b.x), by = c.snap(b.y), T = 16;
+    var x1 = Math.min(a.x, bx), y1 = Math.min(a.y, by), W = Math.max(T * 3, Math.abs(bx - a.x)), H = Math.max(T * 3, Math.abs(by - a.y));
+    return [
+      c.newPiece('solid', { x: x1, y: y1, w: W, h: T }),
+      c.newPiece('solid', { x: x1, y: y1 + H - T, w: W, h: T }),
+      c.newPiece('solid', { x: x1, y: y1 + T, w: T, h: H - 2 * T }),
+      c.newPiece('solid', { x: x1 + W - T, y: y1 + T, w: T, h: H - 2 * T })
+    ];
+  }
+  function ring(a, b, c) {
+    var r = Math.max(24, Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)));
+    var n = Math.max(6, Math.min(MAX, Math.round(2 * Math.PI * r / 24))), out = [];
+    for (var i = 0; i < n; i++) {
+      var th = i / n * 2 * Math.PI;
+      out.push(c.newPiece('solid', { x: Math.round(a.x + r * Math.cos(th) - 8), y: Math.round(a.y + r * Math.sin(th) - 8), w: 16, h: 16 }));
+    }
+    return out;
+  }
+  function spikes(a, b, c) {
+    var bx = c.snap(b.x), x1 = Math.min(a.x, bx), x2 = Math.max(a.x, bx);
+    var pl = c.platformAt(a, 60), y = pl ? pl.y - 16 : a.y - 16;
+    if (pl) { x1 = Math.max(x1, pl.x); x2 = Math.min(x2, pl.x + pl.w); }
+    var n = Math.max(1, Math.min(MAX, Math.floor((x2 - x1) / 32))), out = [];
+    for (var k = 0; k < n; k++) out.push(c.newPiece('spike', { x: x1 + 16 + k * 32, y: y, w: 32, h: 32 }));
+    return out;
+  }
+
+  /** Pieces for a shape dragged from a (snapped) to b (raw mouse point). */
+  function build(kind, a, b, c) {
+    switch (kind) {
+      case 'stairs': return stairs('solid', 0, a, b, c);
+      case 'thrustairs': return stairs('jumpthrough', 8, a, b, c);
+      case 'room': return room(a, b, c);
+      case 'ring': return ring(a, b, c);
+      case 'spikes': return spikes(a, b, c);
+    }
+    return [];
+  }
+  function help(kind) { var s = LIST.filter(function (x) { return x.id === kind; })[0]; return s ? s.name + ': ' + s.help : ''; }
+
+  I.shapes = { list: function () { return LIST.slice(); }, build: build, help: help };
+})();
+
+})();
+
+// ----- mods/mapeditor-ui.js -----
+;(function(){
+// OvO Client - Map editor panels: the top bar, the part palette (left) and the settings box (right).
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var I = M.maps && M.maps.editor && M.maps.editor._;
+  if (!I) return;
+  var P = function () { return M.mapParts; };
+
+  var GLASS = 'background:rgba(13,15,24,.92);border:1px solid rgba(255,255,255,.1);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.5);color:#eef0fb;font:12px system-ui,sans-serif';
+  var ACTIVE = 'background:linear-gradient(90deg,#7c5cff,#22d3ee);border-color:transparent;';
+  var FIELD = 'box-sizing:border-box;width:100%;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:5px 7px;font:600 12px system-ui,sans-serif';
+  var GROUPS = ['Blocks', 'Danger', 'Movement', 'Goal', 'Text'];
+  var TOOL_BTNS = [['move', '✋', 'Move', 'Move / resize / select'], ['erase', '🧽', 'Erase', 'Erase'], ['shape', '🔷', 'Shapes', 'Shapes: stairs, box room, ring, spike row']];
+  var STOP = ['mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'keypress', 'contextmenu'];
+
+  var bar = null, tip = null, pal = null, box = null, nameIn = null, gridSel = null, palKey = '';
+
+  function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
+  function shield(e) { e.setAttribute('data-ovo-ui', ''); STOP.forEach(function (t) { e.addEventListener(t, function (ev) { ev.stopPropagation(); }); }); return e; }
+  function btn(label, title, onclick, extra) {
+    var b = el('button', 'border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#eef0fb;border-radius:8px;padding:6px 9px;font:600 12px system-ui,sans-serif;cursor:pointer;white-space:nowrap;' + (extra || ''), label);
+    b.title = title || '';
+    b.addEventListener('click', function (e) { e.stopPropagation(); onclick(); });
+    return b;
+  }
+  function keyOf(t) { var k = Object.keys(I.KEYS).filter(function (c) { return I.KEYS[c] === t; })[0]; return k ? k.replace('Digit', '') : ''; }
+
+  // ---------------------------------------------------------------------------
+  // Build / remove
+  // ---------------------------------------------------------------------------
+  function ensure() {
+    if (bar) return update();
+    bar = shield(el('div', 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483620;display:flex;flex-direction:column;gap:6px;align-items:center;width:max-content;max-width:96vw;font:13px system-ui,sans-serif;color:#eef0fb'));
+    var row = el('div', GLASS + ';display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;padding:8px 10px');
+    nameIn = el('input', 'width:130px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:6px 8px;font:600 12px system-ui');
+    nameIn.placeholder = 'Map name';
+    nameIn.addEventListener('input', function () { var ed = I.ed(); if (ed) ed.def.name = nameIn.value.slice(0, 40); });
+    row.appendChild(nameIn);
+    gridSel = el('select', 'background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);color:#fff;border-radius:8px;padding:5px;font:600 12px system-ui');
+    [8, 16, 32, 64].forEach(function (g) { var o = el('option', '', 'Grid ' + g); o.value = g; gridSel.appendChild(o); });
+    gridSel.addEventListener('change', function () { var ed = I.ed(); if (ed) ed.grid = Number(gridSel.value); });
+    row.appendChild(gridSel);
+    row.appendChild(btn('↶', 'Undo (Ctrl+Z)', I.undo));
+    row.appendChild(btn('▶ Test', 'Play your map (Esc comes back here)', I.test, 'background:#16a34a;border-color:transparent'));
+    row.appendChild(btn('💾 Save', 'Save to My maps', I.save));
+    row.appendChild(btn('📋 Code', 'Copy a share code', I.copyCode));
+    row.appendChild(btn('🗑', 'Delete everything', I.clearAll));
+    row.appendChild(btn('✕ Exit', 'Leave the editor', I.close));
+    bar.appendChild(row);
+    tip = el('div', 'background:rgba(13,15,24,.8);border-radius:9px;padding:4px 10px;font-size:11.5px;color:#9aa3bd;text-align:center;max-width:480px');
+    bar.appendChild(tip);
+    document.body.appendChild(bar);
+
+    pal = shield(el('div', GLASS + ';position:fixed;left:10px;top:96px;z-index:2147483620;width:250px;max-height:calc(100vh - 108px);overflow-y:auto;overflow-x:hidden;padding:8px 10px;box-sizing:border-box'));
+    document.body.appendChild(pal);
+    box = shield(el('div', GLASS + ';position:fixed;right:10px;top:96px;z-index:2147483620;width:236px;max-height:calc(100vh - 108px);overflow-y:auto;padding:10px;box-sizing:border-box;display:none'));
+    document.body.appendChild(box);
+    palKey = '';
+    update();
+  }
+  function remove() {
+    [bar, pal, box].forEach(function (e) { if (e) e.remove(); });
+    bar = tip = pal = box = nameIn = gridSel = null; palKey = '';
+  }
+  /** Refresh the panels. quiet: leave the settings box alone (the user is typing in it). */
+  function update(quiet) {
+    var ed = I.ed(); if (!ed || !bar) return;
+    if (document.activeElement !== nameIn) nameIn.value = ed.def.name || '';
+    gridSel.value = String(ed.grid);
+    renderTip();
+    var k = ed.tool + '|' + ed.shape;
+    if (k !== palKey) { palKey = k; renderPalette(); }
+    if (!quiet) renderBox();
+  }
+  function renderTip() {
+    var ed = I.ed(); tip.textContent = I.status();
+    if (ed.path != null) tip.appendChild(btn('✓ Done', 'Finish the path (Enter)', I.endPath, 'margin-left:8px;padding:2px 8px;' + ACTIVE));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Left palette
+  // ---------------------------------------------------------------------------
+  function partBtn(id, img, emoji, label, title, on, onclick) {
+    var b = el('button', 'width:50px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:3px 2px;border-radius:9px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#eef0fb;cursor:pointer;' + (on ? ACTIVE : ''));
+    b.title = title; b.setAttribute('data-tool', id);
+    if (img) { var i = el('img', 'width:26px;height:26px;object-fit:contain;pointer-events:none;background:#eef0f6;border-radius:6px;padding:1px'); i.src = img; i.alt = ''; b.appendChild(i); }
+    else b.appendChild(el('span', 'font-size:20px;line-height:28px;height:28px', emoji));
+    b.appendChild(el('span', 'font:600 9px system-ui,sans-serif;max-width:46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', label));
+    b.addEventListener('click', function (e) { e.stopPropagation(); onclick(); });
+    return b;
+  }
+  function group(title) {
+    pal.appendChild(el('div', 'font:700 10px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#9aa3bd;margin:6px 0 4px', title));
+    var g = el('div', 'display:grid;grid-template-columns:repeat(4,50px);gap:4px'); pal.appendChild(g); return g;
+  }
+  function renderPalette() {
+    var ed = I.ed(); pal.textContent = '';
+    var g = group('Tools');
+    TOOL_BTNS.forEach(function (t) {
+      var k = keyOf(t[0]);
+      g.appendChild(partBtn(t[0], null, t[1], t[2], t[3] + (k ? ' (' + k + ')' : ''), ed.tool === t[0], function () { I.setTool(t[0]); }));
+    });
+    if (ed.tool === 'shape' && I.shapes) {
+      var sg = el('div', 'display:grid;grid-template-columns:repeat(4,50px);gap:4px;margin-top:4px;padding-top:4px;border-top:1px dashed rgba(255,255,255,.12)');
+      I.shapes.list().forEach(function (s) { sg.appendChild(partBtn('shape:' + s.id, null, s.icon, s.name, s.name + ': ' + s.help, ed.shape === s.id, function () { I.setShape(s.id); })); });
+      pal.appendChild(sg);
+    }
+    var list = P().list();
+    GROUPS.forEach(function (name) {
+      var gg = group(name);
+      list.filter(function (e) { return e.group === name; }).forEach(function (e) {
+        var k = keyOf(e.t);
+        gg.appendChild(partBtn(e.t, P().icon(e.t), e.emoji, e.name, e.name + (k ? ' (' + k + ')' : ''), ed.tool === e.t, function () { I.setTool(e.t); }));
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Right settings box
+  // ---------------------------------------------------------------------------
+  var DEG = [0, 90, 180, 270];
+  function renderBox() {
+    var ed = I.ed(), sel = ed.sel, tg = I.target(sel);
+    box.textContent = '';
+    if (!tg) { box.style.display = 'none'; return; }
+    box.style.display = '';
+    var t = sel.kind === 'piece' ? tg.t : sel.kind === 'goal' ? 'flag' : sel.kind;
+    var e = P().get(t), head = el('div', 'display:flex;align-items:center;gap:8px;margin-bottom:8px');
+    var ic = P().icon(t); if (ic) { var im = el('img', 'width:28px;height:28px;object-fit:contain;background:#eef0f6;border-radius:6px;padding:1px'); im.src = ic; head.appendChild(im); }
+    head.appendChild(el('b', 'font:700 13px system-ui,sans-serif', e ? e.name : t));
+    box.appendChild(head);
+    var key = sel.kind + ':' + (sel.i == null ? '' : sel.i) + ':', dest = box;
+    // helpers ---------------------------------------------------------------
+    function row(label, input) { var r = el('label', 'display:block;margin:0 0 7px'); r.appendChild(el('div', 'font:600 10.5px system-ui,sans-serif;color:#9aa3bd;margin-bottom:3px', label)); r.appendChild(input); dest.appendChild(r); return input; }
+    function pair(a, b) { var r = el('div', 'display:grid;grid-template-columns:1fr 1fr;gap:8px'); box.appendChild(r); dest = r; try { a(); b(); } finally { dest = box; } }
+    function live(field, fn) { I.change(function () { fn(I.target(sel)); }, { merge: key + field, quiet: true }); }
+    function num(label, field, opt) {
+      opt = opt || {};
+      var i = el('input', FIELD); i.type = 'number'; i.step = opt.step || 1; if (opt.min != null) i.min = opt.min;
+      i.value = tg[field] != null ? tg[field] : (opt.def != null ? opt.def : '');
+      i.setAttribute('data-field', field);
+      i.addEventListener('input', function () {
+        var v = parseFloat(i.value); if (!isFinite(v)) return;
+        if (opt.int) v = Math.round(v);
+        if (opt.min != null && v < opt.min) return;
+        live(field, function (o) { o[field] = v; });
+      });
+      i.addEventListener('blur', function () { I.ed() && (I.ed().merge = null); });
+      return row(label, i);
+    }
+    function pick(label, field, options, get, set) {
+      var s = el('select', FIELD); s.setAttribute('data-field', field);
+      options.forEach(function (op) { var o = el('option', '', op[1]); o.value = String(op[0]); s.appendChild(o); });
+      s.value = String(get());
+      s.addEventListener('change', function () { I.change(function () { set(I.target(sel), s.value); }); });
+      return row(label, s);
+    }
+    function text(label, field, max) {
+      var a = el('textarea', FIELD + ';resize:vertical;min-height:54px;font-weight:500'); a.maxLength = max; a.value = tg[field] || '';
+      a.setAttribute('data-field', field);
+      a.addEventListener('input', function () { var v = a.value.slice(0, max); live(field, function (o) { o[field] = v; }); });
+      a.addEventListener('blur', function () { I.ed() && (I.ed().merge = null); });
+      return row(label, a);
+    }
+    function action(label, fn, extra) { var b = btn(label, '', fn, 'width:100%;margin-top:4px;' + (extra || '')); box.appendChild(b); return b; }
+    // fields ----------------------------------------------------------------
+    pair(function () { num('X', 'x', { int: true }); }, function () { num('Y', 'y', { int: true }); });
+    if (sel.kind === 'piece' && I.isBox(t)) pair(function () { num('W', 'w', { int: true, min: 4 }); }, function () { num('H', 'h', { int: true, min: 4 }); });
+    if (sel.kind === 'checkpoint') num('Width', 'w', { int: true, min: 8, def: 64 });
+    if (sel.kind === 'piece') {
+      if (I.ANGLED.indexOf(t) !== -1) {
+        pick('Angle', 'a', DEG.map(function (d) { return [d, d + '°']; }),
+          function () { var q = Math.round((tg.a || 0) / (Math.PI / 2)) % 4; return DEG[q < 0 ? q + 4 : q]; },
+          function (o, v) { o.a = Number(v) * Math.PI / 180; });
+      }
+      if (t === 'jumpboost') num('Strength', 's', { step: 0.1, min: 0.05, def: 0.7 });
+      if (t === 'portal') {
+        box.appendChild(el('div', 'font:700 12px system-ui,sans-serif;margin:2px 0 7px;color:#9ae6ff', 'Portal #' + (tg.id != null ? tg.id : '?')));
+        var others = I.ed().def.pieces.filter(function (q) { return q.t === 'portal' && q !== tg && typeof q.id === 'number'; });
+        pick('Goes to', 'link', [['', 'None']].concat(others.map(function (q) { return [q.id, 'Portal #' + q.id]; })),
+          function () { return typeof tg.link === 'number' ? tg.link : ''; },
+          function (o, v) { if (v === '') delete o.link; else o.link = Number(v); });
+      }
+      if (t === 'gravityzone') pick('Direction', 'dir', [['up', 'Up ↑'], ['down', 'Down ↓'], ['left', 'Left ←'], ['right', 'Right →']], function () { return tg.dir || 'up'; }, function (o, v) { o.dir = v; });
+      if (t === 'rocketlauncher') { num('Range', 'range', { min: 1, def: 300 }); num('Seconds between shots', 'rate', { step: 0.1, min: 0.05, def: 1 }); }
+      if (t === 'solidmove') {
+        num('Speed (px/s)', 's', { min: 1, def: 120 });
+        pick('Mode', 'mode', [['bounce', 'Back and forth'], ['loop', 'Loop']], function () { return tg.mode || 'bounce'; }, function (o, v) { o.mode = v; });
+        num('Pause (s)', 'pause', { step: 0.1, min: 0, def: 0.5 });
+        var n = (tg.path || []).length;
+        box.appendChild(el('div', 'font-size:11px;color:#9aa3bd;margin:2px 0 4px', n + ' path point' + (n === 1 ? '' : 's') + (n < 2 ? (n ? ' (add one more for a route)' : ' (it stays still)') : '')));
+        if (I.ed().path === sel.i) action('✓ Done', I.endPath, ACTIVE);
+        else action('✏️ Edit path', function () { I.startPath(sel.i); });
+        action('Clear path', function () { I.change(function () { I.target(sel).path = []; }); });
+      }
+      if (t === 'sign') {
+        text('Text', 'text', 200);
+        pick('Size', 'size', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], function () { return tg.size || 1; }, function (o, v) { o.size = Number(v); });
+      }
+      if (t === 'popup') {
+        text('Message', 'text', 200);
+        var cb = el('input'); cb.type = 'checkbox'; cb.checked = tg.once !== false; cb.setAttribute('data-field', 'once');
+        cb.addEventListener('change', function () { I.change(function () { I.target(sel).once = cb.checked; }); });
+        var lab = el('label', 'display:flex;align-items:center;gap:6px;margin:0 0 7px;cursor:pointer'); lab.appendChild(cb); lab.appendChild(el('span', '', 'Show only once'));
+        box.appendChild(lab);
+      }
+    }
+    action('Delete', I.removeSel, 'background:rgba(255,77,109,.18);border-color:rgba(255,77,109,.4);color:#ffb3c1');
+  }
+  /** Focus a settings field (e.g. a new sign's text) and select its contents. */
+  function focus(field) {
+    if (!box) return;
+    var f = box.querySelector('[data-field="' + field + '"]');
+    if (f) { f.focus(); if (f.select) f.select(); }
+  }
+
+  I.ui = { ensure: ensure, remove: remove, update: update, focus: focus };
+})();
+
+})();
+
+// ----- mods/home.js -----
+;(function(){
+// OvO Client - Home screen: a full-screen menu over the game's title screen ("Main Menu" layout).
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var TITLE = 'Main Menu';          // the game's title layout
+  var LEVELS = 'Level Menu';        // the game's own level select
+  var SETTINGS = 'Options Menu';    // the game's own settings screen
+  var Z = 1000;                     // below the Mod Hub menu (1001) and the OvO Client (2147483640+)
+
+  function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
+
+  function clientOpen() {
+    var host = document.getElementById('ovo-client-host');
+    var root = host && host.shadowRoot && host.shadowRoot.querySelector('.root');
+    return !!(root && root.classList.contains('open'));
+  }
+  function hubOpen() { return !!document.getElementById('menu-bg'); }
+  /** Run fn after the game has ticked a few times: the click that pressed our button is still queued in the game and
+   *  would otherwise land on whatever sits under the mouse in the layout we are about to open. */
+  function later(fn) {
+    var rt = O().rt(), start = rt ? rt.tickcount : 0, t0 = performance.now(), done = false;
+    function go() { if (done) return; done = true; clearInterval(iv); fn(); }
+    var iv = setInterval(function () { if ((rt && rt.tickcount >= start + 3 && performance.now() - t0 > 100) || performance.now() - t0 > 1500) go(); }, 30);
+  }
+  function page(name) {
+    var c = M.client;
+    if (!c) return;
+    if (typeof c.openPage === 'function') c.openPage(name); else c.open();
+  }
+
+  /** Click the game's own title button (by its label var) through the canvas, so the game's own logic runs. */
+  function clickGameButton(label) {
+    var rt = O().rt(), cv = O().canvas();
+    if (!rt || !cv || !rt.running_layout) return false;
+    var hit = null;
+    Object.keys(rt.types).forEach(function (k) {
+      var t = rt.types[k];
+      if (!t.behaviors || !t.behaviors.some(function (b) { return b.name === 'Button'; })) return;
+      t.instances.forEach(function (i) {
+        if (hit || !i.layer || i.layer.layout !== rt.running_layout || !i.visible) return;
+        if (i.instance_vars && i.instance_vars[4] === label) hit = i;
+      });
+    });
+    if (!hit) return false;
+    var x = hit.layer.layerToCanvas(hit.x, hit.y, true), y = hit.layer.layerToCanvas(hit.x, hit.y, false);
+    var r = cv.getBoundingClientRect();
+    var o = { bubbles: true, cancelable: true, view: window, button: 0, clientX: r.left + x * r.width / cv.width, clientY: r.top + y * r.height / cv.height };
+    function fire(types, buttons) {
+      types.forEach(function (t) {
+        var d = Object.assign({ buttons: buttons }, o);
+        cv.dispatchEvent(t.indexOf('pointer') === 0 ? new PointerEvent(t, Object.assign({ pointerId: 1, pointerType: 'mouse', isPrimary: true }, d)) : new MouseEvent(t, d));
+      });
+    }
+    fire(['pointerdown', 'mousedown'], 1);
+    setTimeout(function () { fire(['pointerup', 'mouseup'], 0); }, 80);
+    return true;
+  }
+
+  /** The title logo drawn from the game's own texture (null if it isn't loaded yet). */
+  function logoCanvas() {
+    var t = O().spawnType && O().spawnType('titlelogo');
+    if (!t) return null;
+    var f = t.animations && t.animations[0] && t.animations[0].frames[0];
+    var img = f ? f.texture_img : t.texture_img;
+    if (!img || !(img.width || img.naturalWidth)) return null;
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    var sx = f && f.width ? f.offx || 0 : 0, sy = f && f.height ? f.offy || 0 : 0;
+    var w = f && f.width ? f.width : iw, h = f && f.height ? f.height : ih;
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    try { c.getContext('2d').drawImage(img, sx, sy, w, h, 0, 0, w, h); } catch (e) { return null; }
+    c.style.cssText = 'display:block;width:min(420px,62vw);height:auto;margin:0 auto;filter:invert(1) drop-shadow(0 4px 18px rgba(124,92,255,.45))';
+    return c;
+  }
+
+  M.register({
+    id: 'home-screen', name: 'Home Screen', category: 'Misc', enabledByDefault: true,
+    description: 'A big menu over the OvO title screen: Play, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods and Settings. Turn off to get the original title screen back.',
+    onEnable: function (ctx) {
+      var root = null, buttons = [], sel = 0, logoHolder = null, shown = false;
+
+      var ACC = 'linear-gradient(90deg,#7c5cff,#22d3ee)';
+      var items = [
+        { label: 'Play', sub: 'Continue where you left off', big: true, run: function () { later(function () { if (!clickGameButton('play')) O().goToLevel(1); }); } },
+        { label: 'Levels', icon: '☰', run: function () { later(function () { O().goTo(LEVELS); }); } },
+        { label: 'Skins', icon: '🎨', run: function () { page('Skins'); } },
+        { label: 'Maps', icon: '🗺', run: function () { page('Maps'); } },
+        { label: 'Map Editor', icon: '🛠', run: function () { if (M.maps && M.maps.editor) M.maps.editor.open(); else page('Maps'); } },
+        { label: 'Multiplayer', icon: '👥', run: function () { page('Multiplayer'); } },
+        { label: 'Items', icon: '🎒', run: function () { page('Items'); } },
+        { label: 'Mods', icon: '⚙', run: function () { page('Home'); } },
+        { label: 'Settings', icon: '🔧', run: function () { later(function () { O().goTo(SETTINGS); }); } }
+      ];
+
+      function select(i) {
+        sel = (i + buttons.length) % buttons.length;
+        buttons.forEach(function (b, k) { b.setAttribute('data-sel', k === sel ? '1' : '0'); b.style.outline = k === sel ? '2px solid #22d3ee' : 'none'; });
+      }
+
+      function build() {
+        root = el('div', 'position:fixed;inset:0;z-index:' + Z + ';display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,rgba(124,92,255,.22),rgba(6,7,14,.78) 70%);-webkit-backdrop-filter:blur(10px) brightness(.55);backdrop-filter:blur(10px) brightness(.55);font:14px system-ui,sans-serif;color:#eef0fb');
+        root.setAttribute('data-ovo-ui', '');
+        var panel = el('div', 'width:min(520px,92vw);max-height:96vh;overflow:auto;box-sizing:border-box;padding:22px 24px 20px;border-radius:20px;background:rgba(13,15,24,.9);border:1px solid rgba(255,255,255,.1);box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 60px -20px #7c5cff');
+        logoHolder = el('div', 'min-height:40px;margin-bottom:6px');
+        logoHolder.appendChild(el('div', 'text-align:center;font:800 40px system-ui;letter-spacing:.08em;background:' + ACC + ';-webkit-background-clip:text;background-clip:text;color:transparent', 'OvO'));
+        panel.appendChild(logoHolder);
+        panel.appendChild(el('div', 'text-align:center;color:#9aa3bd;font-size:12px;margin-bottom:16px', 'OvO Client'));
+        var grid = el('div', 'display:grid;grid-template-columns:1fr 1fr;gap:10px');
+        items.forEach(function (it, i) {
+          var b = el('button', 'box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(255,255,255,.12);border-radius:14px;color:#fff;cursor:pointer;font:650 15px system-ui,sans-serif;padding:13px 10px;transition:transform .12s,filter .12s;' +
+            (it.big ? 'grid-column:1/3;font-size:22px;padding:18px 10px;border-color:transparent;background:' + ACC : 'background:rgba(255,255,255,.07)'));
+          if (it.icon) b.appendChild(el('span', '', it.icon));
+          var t = el('span', '');
+          t.appendChild(document.createTextNode(it.label));
+          if (it.sub) t.appendChild(el('div', 'font:500 11px system-ui;opacity:.85;margin-top:2px', it.sub));
+          b.appendChild(t);
+          b.addEventListener('mouseenter', function () { select(i); });
+          b.addEventListener('click', function (e) { e.stopPropagation(); it.run(); });
+          buttons.push(b); grid.appendChild(b);
+        });
+        panel.appendChild(grid);
+        root.appendChild(panel);
+        // Keep the Mod Hub reachable (its own button hides on the title screen, behind this overlay).
+        var hubLink = el('button', 'position:absolute;left:14px;top:14px;border:1px solid rgba(255,255,255,.14);background:rgba(13,15,24,.85);color:#eef0fb;border-radius:10px;padding:7px 12px;font:650 12px system-ui,sans-serif;cursor:pointer', '☰ Mod Hub');
+        hubLink.title = 'Open the OvO Mod Hub menu';
+        hubLink.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var mb = document.getElementById('menu-button');
+          if (mb) mb.click();
+        });
+        root.appendChild(hubLink);
+        var stop = ['mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'pointerup', 'wheel', 'contextmenu', 'touchstart', 'touchend'];
+        stop.forEach(function (t) { root.addEventListener(t, function (e) { e.stopPropagation(); }); });
+        ctx.addElement(root);
+        select(0);
+      }
+
+      function fillLogo() {
+        if (!logoHolder || logoHolder.getAttribute('data-logo')) return;
+        var c = logoCanvas();
+        if (!c) return;
+        logoHolder.textContent = '';
+        logoHolder.appendChild(c);
+        logoHolder.setAttribute('data-logo', '1');
+      }
+
+      function want() {
+        var o = O();
+        if (!o || !o.ready()) return false;
+        if (o.layoutName() !== TITLE) return false;
+        if (hubOpen() || clientOpen()) return false;
+        if (M.maps && M.maps.editor && M.maps.editor.isOpen && M.maps.editor.isOpen()) return false;
+        return true;
+      }
+
+      function update() {
+        if (!root) return;
+        var w = want();
+        if (w === shown) return;
+        shown = w;
+        root.style.display = w ? 'flex' : 'none';
+        if (w) { fillLogo(); select(sel); }
+      }
+
+      build();
+      update();
+      ctx.on('layoutChanged', update);
+      ctx.on('tick', update);
+      var iv = setInterval(update, 250);
+      ctx.onCleanup(function () { clearInterval(iv); });
+
+      ctx.listen(window, 'keydown', function (e) {
+        if (!shown) return;
+        var k = e.key;
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' '].indexOf(k) === -1) return;
+        var t = e.target;
+        if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+        e.preventDefault(); e.stopPropagation();
+        if (k === 'Enter' || k === ' ') { if (!e.repeat) items[sel].run(); return; }
+        // Layout: item 0 spans both columns, then two columns of buttons.
+        var cur = sel, n = buttons.length;
+        if (k === 'ArrowLeft') cur = cur <= 1 ? 0 : (cur % 2 === 0 ? cur - 1 : cur);
+        else if (k === 'ArrowRight') cur = cur === 0 ? 1 : (cur % 2 === 1 && cur + 1 < n ? cur + 1 : cur);
+        else if (k === 'ArrowUp') cur = cur <= 2 ? 0 : cur - 2;
+        else if (k === 'ArrowDown') cur = cur === 0 ? 1 : (cur + 2 < n ? cur + 2 : cur);
+        select(cur);
+      }, true);
+
+      // Keep clicks on the overlay away from the game underneath (capture phase, before the game's own listeners).
+      ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(function (t) {
+        ctx.listen(window, t, function (e) { if (shown && root && root.contains(e.target)) e.stopPropagation(); }, true);
+      });
+
+      ctx.onCleanup(function () { root = null; buttons = []; shown = false; });
+    }
+  });
+})();
+
+})();
+
+// ----- mods/items.js -----
+;(function(){
+// OvO Client - Items: a 6-slot hotbar, aiming, projectiles and the Items page.
+// The 40 item definitions live in items-list.js and are registered with M.items.define().
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var F = function () { return M.fx; };
+  var SLOTS = 6;
+  var DEFAULT_SLOTS = ['pistol', 'shotgun', 'rocket-launcher', 'grenade', 'jetpack', 'block-placer'];
+  var GROUPS = ['Guns', 'Explosives', 'Movement', 'Builders', 'Melee & fun'];
+  var DESTROY_HAZ = ['spike', 'spike2', 'rocket'];
+  var DESTROY_SOLID = ['solid', 'solid2', 'solid3', 'jumpthrough', 'groundpoundsolid'];
+  var BLOCKERS = ['solid', 'solid2', 'solid3', 'solidmove', 'groundpoundsolid'];
+  var CENTERED = { spike: 1, spike2: 1, jumpboost: 1, portal: 1 };
+
+  var items = { defs: {}, order: [], groups: GROUPS, slots: SLOTS };
+  M.items = items;
+
+  // ---------------------------------------------------------------------------
+  // State
+  // ---------------------------------------------------------------------------
+  var on = false;
+  var time = 0;                 // game seconds while the hotbar is on
+  var ents = [];                // projectiles, effects, portals, bombs...
+  var placed = [];              // objects spawned by builder items {inst, kind}
+  var cd = {};                  // item id -> time it is ready again
+  var cdLen = {};               // item id -> its last cooldown length (for the bar)
+  var istate = {};              // item id -> private state object
+  var down = false, fHeld = false;
+  var mouse = { cx: 0, cy: 0, has: false };
+  var aimOverride = null;       // {x,y} in layer coords (tests)
+  var lastPush = -99, pushed = false;
+  var selDef = null;
+  var geo = null;
+  var barEl = null, barSlots = [], barName = null, barDirty = true;
+
+  function store() {
+    var d = M._store.data.items = M._store.data.items || {};
+    if (!Array.isArray(d.slots)) d.slots = DEFAULT_SLOTS.slice();
+    while (d.slots.length < SLOTS) d.slots.push(null);
+    d.slots.length = SLOTS;
+    if (typeof d.sel !== 'number' || d.sel < 0 || d.sel >= SLOTS) d.sel = 0;
+    return d;
+  }
+  function frameDt() { var rt = O().rt(); var d = rt && rt.dt > 0 ? rt.dt : 1 / 60; return Math.min(d, 0.05); }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  // ---------------------------------------------------------------------------
+  // Level geometry (rebuilt at most once a frame, and after anything is destroyed or spawned)
+  // ---------------------------------------------------------------------------
+  function entry(inst, tex) {
+    try { inst.update_bbox(); } catch (e) { /* ignore */ }
+    var b = inst.bbox;
+    if (!b) return null;
+    return { i: inst, tex: tex, l: b.left, t: b.top, r: b.right, b: b.bottom };
+  }
+  function getGeo() {
+    if (geo) return geo;
+    var o = O(), g = { solids: [], haz: [], brk: [] };
+    o.instances(BLOCKERS).forEach(function (i) {
+      if (i.collisionsEnabled === false) return;
+      var e = entry(i, o.texName(i.type)); if (!e) return;
+      e.brk = DESTROY_SOLID.indexOf(e.tex) !== -1;
+      g.solids.push(e);
+    });
+    o.instances(DESTROY_HAZ).forEach(function (i) { var e = entry(i, o.texName(i.type)); if (e) g.haz.push(e); });
+    geo = g;
+    return g;
+  }
+  function inBox(e, x, y, m) { m = m || 0; return x >= e.l - m && x <= e.r + m && y >= e.t - m && y <= e.b + m; }
+  function hitAt(x, y) {
+    var g = getGeo(), i;
+    for (i = 0; i < g.solids.length; i++) if (inBox(g.solids[i], x, y)) return { kind: 'solid', inst: g.solids[i].i, brk: g.solids[i].brk };
+    for (i = 0; i < g.haz.length; i++) if (inBox(g.haz[i], x, y)) return { kind: 'haz', inst: g.haz[i].i };
+    return null;
+  }
+  function circleBox(e, x, y, r) {
+    var cx = Math.max(e.l, Math.min(x, e.r)), cy = Math.max(e.t, Math.min(y, e.b));
+    return (cx - x) * (cx - x) + (cy - y) * (cy - y) <= r * r;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers shared with items-list.js
+  // ---------------------------------------------------------------------------
+  var A = items.api = {};
+  A.O = O; A.F = F; A.rnd = rnd;
+  A.time = function () { return time; };
+  A.dt = 1 / 60;
+  A.a = null; // aim of the current use: { ox, oy, tx, ty, ux, uy, ang, dist }
+  A.state = function (id, init) { return istate[id] || (istate[id] = init ? init() : {}); };
+
+  A.center = function () { return F().playerCenter(); };
+  A.plat = function () { return O().platform(); };
+  A.onFloor = function () { return O().onFloor(); };
+  A.say = function (text, color) { F().textAtPlayer(text, { color: color || '#ffd166', size: 14 }); };
+  A.tone = function (f, d, type, slide, vol) { F().tone(f, d, type, slide, vol); };
+  A.sfx = function (name) { var f = F().sfx[name]; if (f) f(); };
+
+  function aimInfo() {
+    var c = A.center(), p = O().player();
+    if (!c) return null;
+    var t = aimOverride;
+    if (!t && mouse.has && p) t = O().toLayer(p.layer, mouse.cx, mouse.cy);
+    if (!t) t = { x: c.x + 200, y: c.y };
+    var dx = t.x - c.x, dy = t.y - c.y, len = Math.hypot(dx, dy);
+    if (len < 1) { dx = 1; dy = 0; len = 1; }
+    return { ox: c.x, oy: c.y, tx: t.x, ty: t.y, ux: dx / len, uy: dy / len, ang: Math.atan2(dy, dx), dist: len, feet: c.bottom };
+  }
+  A.aimInfo = aimInfo;
+
+  /** Add to the player's velocity (capped). Lifts Platform's max speed so the push isn't clamped. */
+  A.push = function (fx, fy) {
+    var b = A.plat(); if (!b) return;
+    b.dx = Math.max(-1500, Math.min(1500, b.dx + fx));
+    b.dy = Math.max(-1500, Math.min(1500, b.dy + fy));
+    if (Math.abs(b.dx) > b.maxspeed) O().override(b, 'maxspeed', Math.abs(b.dx));
+    pushed = true; lastPush = time;
+  };
+  /** Set the player's velocity outright (grapple, cannon). */
+  A.setVel = function (vx, vy) {
+    var b = A.plat(); if (!b) return;
+    b.dx = Math.max(-1500, Math.min(1500, vx));
+    b.dy = Math.max(-1500, Math.min(1500, vy));
+    if (Math.abs(b.dx) > b.maxspeed) O().override(b, 'maxspeed', Math.abs(b.dx));
+    pushed = true; lastPush = time;
+  };
+
+  A.blast = function (x, y, r, fx, fy, extra) {
+    var d = { x: x, y: y, r: r, fx: fx || 0, fy: fy || 0 };
+    if (extra) Object.keys(extra).forEach(function (k) { d[k] = extra[k]; });
+    M.emit('item:blast', d);
+  };
+
+  A.destroy = function (inst) { O().destroy(inst); geo = null; };
+
+  /** Destroy hazards (mode 'hazard') or hazards and blocks (mode 'all') touching a circle. */
+  A.breakIn = function (x, y, r, mode) {
+    var g = getGeo(), hit = [], n = 0;
+    g.haz.forEach(function (e) { if (circleBox(e, x, y, r)) hit.push(e); });
+    if (mode === 'all') g.solids.forEach(function (e) { if (e.brk && circleBox(e, x, y, r)) hit.push(e); });
+    hit.forEach(function (e) {
+      F().burst((e.l + e.r) / 2, (e.t + e.b) / 2, { count: 7, speed: 130, color: '#9aa4c4', life: 0.5, size: 3, gravity: 500 });
+      A.destroy(e.i); n++;
+    });
+    return n;
+  };
+  /** The destroyable thing under a point (for the eraser). */
+  A.pickAt = function (x, y) {
+    var o = O(), best = null, area = 1e12;
+    o.instances(DESTROY_HAZ.concat(DESTROY_SOLID, ['jumpboost', 'rocketlauncher', 'solidmove'])).forEach(function (i) {
+      var e = entry(i, o.texName(i.type)); if (!e || !inBox(e, x, y, 8)) return;
+      var a = (e.r - e.l) * (e.b - e.t);
+      if (a < area) { area = a; best = e; }
+    });
+    return best ? best.i : null;
+  };
+
+  /** Walk a ray; stops at the first block (or hazard when opts.hazards). Returns the last free point and what it hit. */
+  A.ray = function (ox, oy, ux, uy, max, opts) {
+    opts = opts || {};
+    var step = 6, x = ox, y = oy, lx = ox, ly = oy, hits = [];
+    for (var d = 0; d < max; d += step) {
+      x = ox + ux * d; y = oy + uy * d;
+      var h = hitAt(x, y);
+      if (h && h.kind === 'solid') return { x: x, y: y, lx: lx, ly: ly, dist: d, solid: h.inst, brk: h.brk, haz: hits };
+      if (h && h.kind === 'haz' && opts.hazards) { if (hits.indexOf(h.inst) === -1) hits.push(h.inst); if (opts.stopOnHaz) return { x: x, y: y, lx: lx, ly: ly, dist: d, solid: null, haz: hits }; }
+      lx = x; ly = y;
+    }
+    return { x: ox + ux * max, y: oy + uy * max, lx: lx, ly: ly, dist: max, solid: null, haz: hits };
+  };
+
+  // ---------------------------------------------------------------------------
+  // Entities
+  // ---------------------------------------------------------------------------
+  function endEnt(e, why) {
+    if (e.dead) return;
+    e.dead = true;
+    if (e.onEnd) { try { e.onEnd(e, why); } catch (err) { console.error('[Items] onEnd failed', err); } }
+  }
+  /** Add an entity. Projectiles have vx/vy; effects just have update/draw. */
+  A.add = function (e) {
+    e.age = 0; e.life = e.life || 3; e.lastFree = { x: e.x, y: e.y };
+    ents.push(e);
+    return e;
+  };
+  /**
+   * Projectile: { x, y, vx, vy, g, r, life, color, breaks: 'hazard'|'all', pierce, mode: 'die'|'bounce'|'stick'|'pass',
+   * bounce, onHit(e, inst, kind), onEnd(e, why), update(e, dt), draw(e, g, c), trail }
+   */
+  A.proj = function (o) { o.mode = o.mode || 'die'; if (o.r === undefined) o.r = 4; return A.add(o); };
+  A.killAll = function (tag) { ents.forEach(function (e) { if (!tag || e.tag === tag) endEnt(e, 'killed'); }); };
+  A.find = function (tag) { return ents.filter(function (e) { return !e.dead && e.tag === tag; }); };
+  A.beam = function (pts, color, w, life) {
+    return A.add({ x: pts[0].x, y: pts[0].y, pts: pts, color: color || '#fff', w: w || 3, life: life || 0.12, glow: true, draw: drawBeam });
+  };
+  function drawBeam(e, g, c) {
+    var s = c.toS(e.pts[0].x, e.pts[0].y); if (!s) return;
+    g.globalAlpha = Math.max(0, 1 - e.age / e.life);
+    g.strokeStyle = e.color; g.lineWidth = Math.max(1, e.w * c.sc); g.lineCap = 'round'; g.lineJoin = 'round';
+    if (e.glow) { g.shadowColor = e.color; g.shadowBlur = 12; }
+    g.beginPath(); g.moveTo(s.x, s.y);
+    for (var i = 1; i < e.pts.length; i++) { var q = c.toS(e.pts[i].x, e.pts[i].y); if (q) g.lineTo(q.x, q.y); }
+    g.stroke();
+  }
+  A.ring = function (x, y, r, color) {
+    return A.add({ x: x, y: y, r: r, color: color || '#ffb347', life: 0.35, draw: function (e, g, c) {
+      var s = c.toS(e.x, e.y); if (!s) return; var k = e.age / e.life;
+      g.globalAlpha = 1 - k; g.strokeStyle = e.color; g.lineWidth = 6 * (1 - k) + 1;
+      g.beginPath(); g.arc(s.x, s.y, e.r * (0.3 + 0.7 * k) * c.sc, 0, 6.283); g.stroke();
+      g.fillStyle = e.color; g.globalAlpha = (1 - k) * 0.25; g.fill();
+    } });
+  };
+
+  A.explode = function (x, y, r, o) {
+    o = o || {};
+    var power = o.power === undefined ? 800 : o.power;
+    var f = F();
+    f.burst(x, y, { count: Math.min(60, 20 + r / 3), speed: r * 3.2, colors: ['#ff9f43', '#ff5252', '#ffd166', '#fff2c6'], life: 0.7, size: 5, gravity: 250 });
+    f.burst(x, y, { count: 10, speed: r, color: '#555a70', life: 1, size: 7, gravity: -60 });
+    A.ring(x, y, r, o.color);
+    f.sfx.boom();
+    f.shake(Math.min(16, 4 + r / 14));
+    var n = A.breakIn(x, y, r, o.brk || 'all');
+    var c = A.center();
+    if (c && power) {
+      var dx = c.x - x, dy = c.y - y, d = Math.hypot(dx, dy), reach = r * 1.6;
+      if (d < reach) {
+        if (d < 1) { dx = 0; dy = -1; d = 1; }
+        var k = 1 - d / reach;
+        A.push(dx / d * power * k, dy / d * power * k * 1.15);
+      }
+    }
+    A.blast(x, y, r, 0, -power * 0.6, { radial: power, source: o.source || 'explosion' });
+    return n;
+  };
+
+  /** Close-range swing: breaks things in a circle in front of the player, knocks others back. */
+  A.melee = function (o) {
+    var a = A.a, reach = o.reach || 55, r = o.r || 40;
+    var x = a.ox + a.ux * reach, y = a.oy + a.uy * reach;
+    var n = A.breakIn(x, y, r, o.brk || 'hazard');
+    A.blast(x, y, r, a.ux * (o.knock || 500), a.uy * (o.knock || 500) - 80, { source: o.source || 'melee' });
+    var ox = a.ox, oy = a.oy, ang = a.ang, col = o.color || '#e8ecff', w = o.w || 6;
+    A.add({ x: ox, y: oy, life: 0.18, draw: function (e, g, c) {
+      var s = c.toS(ox, oy); if (!s) return; var k = e.age / e.life;
+      g.globalAlpha = 1 - k; g.strokeStyle = col; g.lineWidth = w * c.sc; g.lineCap = 'round';
+      if (o.glow) { g.shadowColor = col; g.shadowBlur = 14; }
+      g.beginPath(); g.arc(s.x, s.y, reach * c.sc, ang - 1.0 + k * 0.5, ang + 0.2 + k * 0.9); g.stroke();
+    } });
+    return n;
+  };
+
+  /** Spawn a tracked object (removed when the cap is passed; the game removes it on restart). */
+  A.place = function (tex, cx, cy, w, h, kind, cap) {
+    var inst = CENTERED[tex] ? O().spawn(tex, cx, cy, w, h, 0) : O().spawn(tex, cx - (w || 32) / 2, cy - (h || 32) / 2, w, h, 0);
+    if (!inst) return null;
+    geo = null;
+    placed = placed.filter(function (p) { return O().alive(p.inst); });
+    placed.push({ inst: inst, kind: kind });
+    var same = placed.filter(function (p) { return p.kind === kind; });
+    while (same.length > (cap || 50)) { var old = same.shift(); A.destroy(old.inst); placed.splice(placed.indexOf(old), 1); }
+    return inst;
+  };
+  A.placedCount = function (kind) { return placed.filter(function (p) { return O().alive(p.inst) && (!kind || p.kind === kind); }).length; };
+
+  // ---------------------------------------------------------------------------
+  // Entity physics + update
+  // ---------------------------------------------------------------------------
+  function stepEnt(e, dt) {
+    e.vy += (e.g || 0) * dt;
+    var dist = Math.hypot(e.vx, e.vy) * dt, n = Math.max(1, Math.ceil(dist / 6));
+    var sx = e.vx * dt / n, sy = e.vy * dt / n;
+    for (var k = 0; k < n && !e.dead; k++) {
+      var nx = e.x + sx, ny = e.y + sy, h = hitAt(nx, ny);
+      if (h && h.kind === 'haz') {
+        if (e.breaks) {
+          F().burst(nx, ny, { count: 8, speed: 140, color: '#ffd166', life: 0.4, size: 3 });
+          A.destroy(h.inst);
+          if (e.onHit) e.onHit(e, h.inst, 'haz');
+          if (!e.pierce) { e.x = nx; e.y = ny; endEnt(e, 'hit'); return; }
+        }
+      } else if (h && h.kind === 'solid') {
+        if (e.breaks === 'all' && h.brk) {
+          A.destroy(h.inst);
+          if (e.onHit) e.onHit(e, h.inst, 'solid');
+          if (!e.pierce) { e.x = nx; e.y = ny; endEnt(e, 'hit'); return; }
+        } else if (e.mode === 'stick') {
+          e.vx = 0; e.vy = 0; e.g = 0; e.stuck = true; e.stuckOn = h.inst; e.stuckAt = e.age;
+          if (e.stickLife) e.life = Math.min(e.life, e.age + e.stickLife);
+          if (e.onHit) e.onHit(e, h.inst, 'solid');
+          return;
+        } else if (e.mode === 'bounce') {
+          var hx = hitAt(nx, e.y), hy = hitAt(e.x, ny);
+          var bx = hx && hx.kind === 'solid', by = hy && hy.kind === 'solid';
+          var bo = e.bounce === undefined ? 0.5 : e.bounce;
+          if (bx && !by) e.vx = -e.vx * bo;
+          else if (by && !bx) { e.vy = -e.vy * bo; e.vx *= 0.92; }
+          else { e.vx = -e.vx * bo; e.vy = -e.vy * bo; }
+          if (e.onHit) e.onHit(e, h.inst, 'solid');
+          return;
+        } else if (e.mode !== 'pass') {
+          if (e.onHit) e.onHit(e, h.inst, 'solid');
+          endEnt(e, 'hit'); return;
+        }
+      }
+      e.lastFree = { x: e.x, y: e.y };
+      e.x = nx; e.y = ny;
+    }
+  }
+
+  // freeze ray: pin things in place for a while
+  var frozen = [];
+  A.freeze = function (x, y, r, secs) {
+    var o = O(), n = 0;
+    o.instances(['solidmove', 'rocket']).forEach(function (i) {
+      if (Math.hypot(i.x - x, i.y - y) > r + (i.width || 0) / 2) return;
+      if (frozen.some(function (f) { return f.inst === i; })) return;
+      frozen.push({ inst: i, x: i.x, y: i.y, until: time + secs }); n++;
+    });
+    F().burst(x, y, { count: 18, speed: 160, color: '#a5f3fc', life: 0.7, size: 3, gravity: 80 });
+    return n;
+  };
+  function pinFrozen() {
+    var o = O();
+    frozen = frozen.filter(function (f) { return time < f.until && o.alive(f.inst); });
+    frozen.forEach(function (f) { f.inst.x = f.x; f.inst.y = f.y; if (f.inst.set_bbox_changed) f.inst.set_bbox_changed(); });
+  }
+
+  function updateEnts(dt) {
+    var list = ents.slice();
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (e.dead) continue;
+      e.age += dt;
+      if (e.update) { try { e.update(e, dt); } catch (err) { console.error('[Items] update failed', err); e.dead = true; } }
+      if (!e.dead && e.vx !== undefined && !e.stuck) stepEnt(e, dt);
+      if (!e.dead && e.age >= e.life) endEnt(e, 'time');
+    }
+    ents = ents.filter(function (e) { return !e.dead; });
+    if (ents.length > 300) { var cut = ents.splice(0, ents.length - 300); cut.forEach(function (e) { if (e.onEnd) endEnt(e, 'trim'); else e.dead = true; }); }
+  }
+
+  function drawEnts(g, info) {
+    if (!ents.length && !(selDef && selDef.draw)) return;
+    var p = O().player(); if (!p || !p.layer) return;
+    var a = O().toScreen(p.layer, 0, 0), b = O().toScreen(p.layer, 100, 0);
+    if (!a || !b) return;
+    var c = { sc: (b.x - a.x) / 100, info: info, toS: function (x, y) { return O().toScreen(p.layer, x, y); } };
+    if (!(c.sc > 0)) return;
+    ents.forEach(function (e) {
+      if (e.dead) return;
+      g.save();
+      try {
+        if (e.draw) e.draw(e, g, c);
+        else {
+          var s = c.toS(e.x, e.y); if (s) {
+            if (e.trail) {
+              var t = c.toS(e.x - e.vx * 0.03, e.y - e.vy * 0.03);
+              if (t) { g.strokeStyle = e.color || '#fff'; g.globalAlpha = 0.5; g.lineWidth = Math.max(1, e.r * 1.3 * c.sc); g.lineCap = 'round'; g.beginPath(); g.moveTo(t.x, t.y); g.lineTo(s.x, s.y); g.stroke(); g.globalAlpha = 1; }
+            }
+            if (e.emoji) { g.font = Math.max(8, e.r * 3 * c.sc) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e.emoji, s.x, s.y); }
+            else { g.fillStyle = e.color || '#fff'; g.beginPath(); g.arc(s.x, s.y, Math.max(1.5, e.r * c.sc), 0, 6.283); g.fill(); }
+          }
+        }
+      } catch (err) { /* keep drawing the rest */ }
+      g.restore();
+    });
+    if (selDef && selDef.draw) { g.save(); try { selDef.draw(A, g, c); } catch (err) { /* ignore */ } g.restore(); }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Using items
+  // ---------------------------------------------------------------------------
+  items.define = function (def) {
+    if (!def || !def.id || typeof def.use !== 'function') throw new Error('items.define needs {id, use}');
+    if (def.cooldown === undefined) def.cooldown = 0.3;
+    def.group = def.group || 'Melee & fun';
+    if (!items.defs[def.id]) items.order.push(def.id);
+    items.defs[def.id] = def;
+    barDirty = true;
+    return def;
+  };
+  items.get = function (id) { return items.defs[id] || null; };
+  items.list = function (group) { return items.order.map(function (id) { return items.defs[id]; }).filter(function (d) { return !group || d.group === group; }); };
+  items.selected = function () { return items.defs[store().slots[store().sel]] || null; };
+  items.setSlot = function (slot, id) { var d = store(); d.slots[slot] = id; M._save(); barDirty = true; };
+  items.select = function (i) {
+    var d = store(); d.sel = ((i % SLOTS) + SLOTS) % SLOTS; M._save(); barDirty = true;
+    if (barName) { barName.style.opacity = '1'; barName._t = time; }
+  };
+  items.setAim = function (x, y) { aimOverride = x === null || x === undefined ? null : { x: x, y: y }; };
+  items.isOn = function () { return on; };
+  items.cooldownLeft = function (id) { return Math.max(0, (cd[id] || 0) - time); };
+
+  /** Use an item by id (or def). Returns true if it fired. opts.aim = {x,y} layer coords, opts.force ignores the cooldown. */
+  items.use = function (idOrDef, opts) {
+    opts = opts || {};
+    var def = typeof idOrDef === 'string' ? items.defs[idOrDef] : idOrDef;
+    if (!def || !O().player() || !O().platform()) return false;
+    if (!opts.force && time < (cd[def.id] || 0)) return false;
+    var prev = aimOverride;
+    if (opts.aim) aimOverride = opts.aim;
+    var a = aimInfo();
+    aimOverride = prev;
+    if (!a) return false;
+    A.a = a; A.dt = frameDt();
+    var res;
+    try { res = def.use(A); } catch (e) { console.error('[Items] ' + def.id + ' failed', e); throw e; }
+    if (res === false) return false;
+    cd[def.id] = time + def.cooldown; cdLen[def.id] = def.cooldown;
+    return true;
+  };
+
+  function reset() {
+    ents.forEach(function (e) { e.dead = true; });
+    ents = []; placed = []; frozen = []; istate = {}; geo = null; down = false; fHeld = false;
+    items.list().forEach(function (d) { if (d.reset) { try { d.reset(A); } catch (e) { /* ignore */ } } });
+  }
+  function releaseAll() {
+    var b = O().platform();
+    items.list().forEach(function (d) { if (d.off) { try { d.off(A); } catch (e) { /* ignore */ } } });
+    if (b) O().unset(b, 'maxspeed');
+    pushed = false;
+  }
+
+  function uiBlocked(e) {
+    var t = e.target;
+    if (t && t.closest) {
+      if (t.closest('[data-ovo-ui]')) return true;
+      var cv = O().canvas();
+      return !(t === cv || t === document.body || t === document.documentElement);
+    }
+    return false;
+  }
+  function typing(e) {
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (n && n.tagName && (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA' || n.tagName === 'SELECT' || n.isContentEditable)) return true;
+    }
+    return false;
+  }
+
+  function fireHeld() {
+    var def = items.selected();
+    if (!def || !def.auto || !(down || fHeld)) return;
+    items.use(def);
+  }
+
+  function afterTick() {
+    if (!on) return;
+    var dt = frameDt();
+    A.dt = dt; time += dt; geo = null;
+    var b = O().platform();
+    if (!b) { if (barEl) barEl.style.display = 'none'; return; }
+    var def = items.selected();
+    if (def !== selDef) { if (selDef && selDef.off) { try { selDef.off(A); } catch (e) { /* ignore */ } } selDef = def; }
+    A.a = aimInfo();
+    fireHeld();
+    pinFrozen();
+    updateEnts(dt);
+    items.list().forEach(function (d) {
+      if (d.tick && (d === def || d.always)) { try { d.tick(A, dt, d === def); } catch (e) { console.error('[Items] tick failed', e); } }
+    });
+    if (pushed && time - lastPush > 1.2) { O().unset(b, 'maxspeed'); pushed = false; }
+    refreshBar();
+  }
+  function beforeTick() { if (on && frozen.length) pinFrozen(); }
+
+  // ---------------------------------------------------------------------------
+  // Hotbar (DOM in the HUD layer)
+  // ---------------------------------------------------------------------------
+  function el(tag, css, text) { var n = document.createElement(tag); if (css) n.style.cssText = css; if (text) n.textContent = text; return n; }
+  function buildBar() {
+    if (barEl) return;
+    var layer = M.hudLayer();
+    barEl = el('div', 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;user-select:none');
+    barEl.setAttribute('data-ovo-ui', '');
+    barName = el('div', 'font-size:12px;font-weight:700;color:#eef1ff;background:rgba(12,14,22,.62);padding:2px 10px;border-radius:99px;transition:opacity .6s;opacity:0');
+    var row = el('div', 'display:flex;gap:6px;pointer-events:none');
+    barSlots = [];
+    for (var i = 0; i < SLOTS; i++) {
+      (function (i) {
+        var s = el('div', 'position:relative;width:50px;height:50px;border-radius:10px;background:rgba(12,14,22,.62);border:2px solid rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;font-size:26px;pointer-events:auto;cursor:pointer;overflow:hidden;backdrop-filter:blur(8px)');
+        s.setAttribute('data-ovo-ui', '');
+        var icon = el('span', 'line-height:1;pointer-events:none');
+        var num = el('span', 'position:absolute;left:4px;top:1px;font-size:10px;font-weight:700;color:#eef1ff;opacity:.6;pointer-events:none', String(i + 1));
+        var cdv = el('div', 'position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.55);pointer-events:none');
+        var meter = el('div', 'position:absolute;left:4px;right:4px;bottom:3px;height:4px;border-radius:2px;background:#22d3ee;display:none;pointer-events:none');
+        s.appendChild(icon); s.appendChild(num); s.appendChild(cdv); s.appendChild(meter);
+        s.addEventListener('mousedown', function (e) { e.stopPropagation(); items.select(i); });
+        row.appendChild(s);
+        barSlots.push({ root: s, icon: icon, cd: cdv, meter: meter });
+      })(i);
+    }
+    barEl.appendChild(barName); barEl.appendChild(row);
+    layer.appendChild(barEl);
+  }
+  function refreshBar() {
+    if (!barEl) return;
+    var inLevel = !!O().player();
+    barEl.style.display = inLevel ? 'flex' : 'none';
+    if (!inLevel) return;
+    var d = store();
+    if (barDirty) {
+      barDirty = false;
+      barSlots.forEach(function (s, i) {
+        var def = items.defs[d.slots[i]];
+        s.icon.textContent = def ? def.icon : '';
+        s.root.title = def ? def.name + ' - ' + def.desc : 'Empty slot';
+        var sel = i === d.sel;
+        s.root.style.borderColor = sel ? '#7c5cff' : 'rgba(255,255,255,.12)';
+        s.root.style.boxShadow = sel ? '0 0 14px rgba(124,92,255,.7)' : 'none';
+        s.root.style.transform = sel ? 'translateY(-4px)' : 'none';
+      });
+      var sd = items.defs[d.slots[d.sel]];
+      barName.textContent = sd ? sd.icon + ' ' + sd.name : 'Empty';
+      barName.style.opacity = '1'; barName._t = time;
+    }
+    if (barName._t !== undefined && time - barName._t > 2) barName.style.opacity = '0';
+    barSlots.forEach(function (s, i) {
+      var def = items.defs[d.slots[i]];
+      var left = def ? Math.max(0, (cd[def.id] || 0) - time) : 0, len = def ? (cdLen[def.id] || 1) : 1;
+      s.cd.style.height = (left > 0.05 && len > 0.25 ? Math.min(100, left / len * 100) : 0) + '%';
+      if (def && def.meter) { var m = Math.max(0, Math.min(1, def.meter(A))); s.meter.style.display = m < 0.999 ? 'block' : 'none'; s.meter.style.width = (m * 100 * 0.84) + '%'; s.meter.style.background = m < 0.25 ? '#ff5252' : '#22d3ee'; }
+      else s.meter.style.display = 'none';
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // The module
+  // ---------------------------------------------------------------------------
+  M.register({
+    id: 'items', name: 'Items', category: 'Items',
+    description: 'A 6-slot hotbar of 40 weapons and gadgets. Wheel or Z/X switch, aim with the mouse, click or E to use.',
+    onEnable: function (ctx) {
+      on = true; time = 0; cd = {}; reset(); store();
+      buildBar(); barDirty = true;
+      ctx.onCleanup(O().onAfterTick(afterTick));
+      ctx.onCleanup(O().onBeforeTick(beforeTick));
+      ctx.onCleanup(O().onDraw(drawEnts, 25));
+      ctx.on('layoutChanged', reset);
+      ctx.on('respawn', reset);
+      ctx.listen(window, 'mousemove', function (e) { mouse.cx = e.clientX; mouse.cy = e.clientY; mouse.has = true; }, true);
+      ctx.listen(window, 'mousedown', function (e) {
+        if (e.button !== 0 || uiBlocked(e)) return;
+        mouse.cx = e.clientX; mouse.cy = e.clientY; mouse.has = true;
+        down = true;
+        var def = items.selected();
+        if (def && !def.auto) items.use(def);
+      }, true);
+      ctx.listen(window, 'mouseup', function (e) { if (e.button === 0) down = false; }, true);
+      ctx.listen(window, 'blur', function () { down = false; fHeld = false; });
+      ctx.listen(window, 'wheel', function (e) {
+        if (uiBlocked(e) || !e.deltaY) return;
+        items.select(store().sel + (e.deltaY > 0 ? 1 : -1));
+        if (e.cancelable) e.preventDefault();
+      }, { capture: true, passive: false });
+      ctx.listen(window, 'keydown', function (e) {
+        if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.code === 'KeyZ' && !e.repeat) items.select(store().sel - 1);
+        else if (e.code === 'KeyX' && !e.repeat) items.select(store().sel + 1);
+        else if (e.code === 'KeyE') {
+          if (e.repeat) return;
+          fHeld = true;
+          var def = items.selected();
+          if (def && !def.auto) items.use(def);
+        }
+      }, true);
+      ctx.listen(window, 'keyup', function (e) { if (e.code === 'KeyE') fHeld = false; }, true);
+      ctx.onCleanup(function () { on = false; down = false; fHeld = false; releaseAll(); selDef = null; reset(); if (barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl); barEl = null; barSlots = []; });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Items page: pick what goes into each slot
+  // ---------------------------------------------------------------------------
+  var pageSlot = 0;
+  function panel(box, ui) {
+    var h = ui.h, d = store();
+    var slotRow = h('div', { class: 'btns' });
+    for (var i = 0; i < SLOTS; i++) {
+      (function (i) {
+        var def = items.defs[d.slots[i]];
+        slotRow.appendChild(h('button', { class: 'btn' + (i === pageSlot ? ' pri' : ''), text: (i + 1) + (def ? '  ' + def.icon : '  -'), title: def ? def.name : 'Empty', onclick: function () { pageSlot = i; ui.render(); } }));
+      })(i);
+    }
+    var wrap = h('div', { class: 'sect' }, [
+      h('h4', { text: 'Hotbar' }),
+      h('div', { class: 'hint', text: 'Turn on the Items module above, then: mouse wheel or Z / X switch slot, aim with the mouse, click or E uses it (hold for automatic items). Pick a slot, then click an item to put it there.' }),
+      slotRow
+    ]);
+    GROUPS.forEach(function (gname) {
+      var list = items.list(gname);
+      if (!list.length) return;
+      var grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px' });
+      list.forEach(function (def) {
+        var cur = d.slots.indexOf(def.id);
+        grid.appendChild(h('div', {
+          class: 'listrow', style: 'cursor:pointer;align-items:center;gap:10px' + (cur >= 0 ? ';outline:1px solid #7c5cff' : ''), title: 'Put ' + def.name + ' in slot ' + (pageSlot + 1),
+          onclick: function () {
+            var dd = store(), at = dd.slots.indexOf(def.id);
+            if (at >= 0 && at !== pageSlot) dd.slots[at] = dd.slots[pageSlot];
+            dd.slots[pageSlot] = def.id; M._save(); barDirty = true; ui.render();
+          }
+        }, [
+          h('span', { style: 'font-size:24px;width:30px;text-align:center', text: def.icon }),
+          h('div', { class: 'grow' }, [h('b', { text: def.name + (def.auto ? ' (hold)' : '') }), h('small', { text: def.desc })])
+        ]));
+      });
+      wrap.appendChild(h('h4', { text: gname + ' (' + list.length + ')' }));
+      wrap.appendChild(grid);
+    });
+    box.appendChild(wrap);
+  }
+  items.panel = panel;
+  if (M.client && M.client.addExtra) M.client.addExtra('Items', panel);
+})();
+
+})();
+
+// ----- mods/items-list.js -----
+;(function(){
+// OvO Client - the 40 items (guns, explosives, movement, builders, melee and fun).
+// Core (hotbar, projectiles, helpers) is in items.js. Each use(A) gets the helper API; A.a is the current aim.
+(function () {
+  'use strict';
+  var M = OvOMods;
+  if (!M.items) { console.error('[Items] items-list.js needs items.js first'); return; }
+  var D = M.items.define, A = M.items.api;
+  var F = function () { return M.fx; };
+  var rnd = A.rnd;
+
+  /** Fire a projectile from the player along the aim (angle offset `off`, speed `sp`). */
+  function shoot(o) {
+    var a = A.a, ang = a.ang + (o.off || 0), ux = Math.cos(ang), uy = Math.sin(ang), sp = o.speed || 800;
+    var e = {
+      x: a.ox + ux * 16, y: a.oy + uy * 16, vx: ux * sp, vy: uy * sp, g: o.g || 0, r: o.r || 4, life: o.life || 2,
+      color: o.color || '#fff', breaks: o.breaks === undefined ? 'hazard' : o.breaks, pierce: o.pierce, mode: o.mode || 'die', bounce: o.bounce,
+      trail: o.trail !== false, emoji: o.emoji, tag: o.tag, stickLife: o.stickLife, onHit: o.onHit, onEnd: o.onEnd, update: o.update, draw: o.draw
+    };
+    return A.proj(e);
+  }
+  function recoil(k) { var a = A.a; A.push(-a.ux * k, -a.uy * k * 0.8); }
+  function muzzle(color, n) { var a = A.a; F().burst(a.ox + a.ux * 18, a.oy + a.uy * 18, { count: n || 5, speed: 160, angle: a.ang, spread: 0.6, color: color || '#ffd166', life: 0.2, size: 3, gravity: 0 }); }
+  function hitscan(max, hazards) { var a = A.a; return A.ray(a.ox + a.ux * 12, a.oy + a.uy * 12, a.ux, a.uy, max, { hazards: hazards }); }
+  function dropPoint() { var c = A.center(); return { x: c.x, y: c.bottom - 6 }; }
+
+  // ===========================================================================
+  // Guns (18)
+  // ===========================================================================
+  D({ id: 'pistol', name: 'Pistol', icon: '🔫', group: 'Guns', desc: 'Quick shots that shoot spikes off the level.', cooldown: 0.22,
+    use: function () { shoot({ speed: 1000, color: '#ffe08a', life: 1.2 }); muzzle(); A.tone(520, 0.06, 'square', 200, 0.5); } });
+
+  D({ id: 'shotgun', name: 'Shotgun', icon: '💥', group: 'Guns', desc: '6 pellets and a big kick backwards.', cooldown: 0.8,
+    use: function () {
+      var a = A.a;
+      for (var i = 0; i < 6; i++) shoot({ off: rnd(-0.22, 0.22), speed: rnd(750, 950), life: 0.3, r: 3, color: '#ffcf6b' });
+      recoil(520); muzzle('#ff9f43', 10); F().shake(5); A.sfx('whoosh'); A.tone(120, 0.15, 'sawtooth', 50, 0.8);
+      A.blast(a.ox + a.ux * 40, a.oy + a.uy * 40, 130, a.ux * 650, a.uy * 650 - 60, { source: 'shotgun' });
+    } });
+
+  D({ id: 'rocket-launcher', name: 'Rocket Launcher', icon: '🚀', group: 'Guns', desc: 'Slow rocket, big boom. Shoot your feet to rocket jump.', cooldown: 1.0,
+    use: function () {
+      shoot({ speed: 420, r: 6, life: 3, color: '#ff6b6b', breaks: 'all', trail: true,
+        update: function (e) { F().burst(e.x, e.y, { count: 1, speed: 40, color: '#ffb347', life: 0.3, size: 3, gravity: 0 }); },
+        onEnd: function (e) { A.explode(e.x, e.y, 90, { power: 950, source: 'rocket' }); } });
+      muzzle('#ff9f43', 6); A.sfx('whoosh'); recoil(80);
+    } });
+
+  D({ id: 'sniper', name: 'Sniper Rifle', icon: '🎯', group: 'Guns', desc: 'Pin-point shot across the map that smashes the first thing it hits.', cooldown: 1.3,
+    use: function () {
+      var a = A.a, r = hitscan(2500, true);
+      A.beam([{ x: a.ox, y: a.oy }, { x: r.x, y: r.y }], '#fff7c2', 3, 0.25);
+      r.haz.forEach(function (i) { A.destroy(i); });
+      if (r.solid && r.brk) A.destroy(r.solid);
+      F().burst(r.x, r.y, { count: 14, speed: 200, color: '#ffe9a8', life: 0.4, size: 3 });
+      recoil(160); F().shake(6); A.tone(900, 0.12, 'sawtooth', 120, 0.7);
+      A.blast(r.x, r.y, 60, a.ux * 350, a.uy * 350, { source: 'sniper' });
+    } });
+
+  D({ id: 'minigun', name: 'Minigun', icon: '⚙️', group: 'Guns', desc: 'Hold to spray a wild stream of bullets.', auto: true, cooldown: 0.045,
+    use: function () { shoot({ off: rnd(-0.09, 0.09), speed: 950, color: '#ffd166', life: 0.9, r: 3 }); recoil(18); A.tone(rnd(300, 380), 0.04, 'square', null, 0.35); } });
+
+  D({ id: 'laser', name: 'Laser Gun', icon: '🔴', group: 'Guns', desc: 'Hold for a thin beam that burns every spike on its path.', auto: true, cooldown: 0.09,
+    use: function () {
+      var a = A.a, r = hitscan(1100, true);
+      A.beam([{ x: a.ox, y: a.oy }, { x: r.x, y: r.y }], '#ff3b6b', 3, 0.1);
+      r.haz.forEach(function (i) { F().burst(i.x, i.y, { count: 6, speed: 120, color: '#ff3b6b', life: 0.3, size: 3 }); A.destroy(i); });
+      if (r.solid) F().burst(r.x, r.y, { count: 2, speed: 90, color: '#ff8aa8', life: 0.2, size: 2 });
+      A.tone(1200, 0.03, 'sine', 900, 0.3);
+    } });
+
+  D({ id: 'freeze-ray', name: 'Freeze Ray', icon: '🧊', group: 'Guns', desc: 'Freezes moving blocks and rockets in place for a few seconds.', cooldown: 0.7,
+    use: function () {
+      shoot({ speed: 800, r: 5, color: '#a5f3fc', life: 1.2, breaks: null,
+        onEnd: function (e) { A.freeze(e.x, e.y, 130, 4); A.ring(e.x, e.y, 70, '#a5f3fc'); A.tone(1500, 0.12, 'sine', 700, 0.4); } });
+      muzzle('#a5f3fc'); A.tone(1100, 0.1, 'sine', 1600, 0.4);
+    } });
+
+  D({ id: 'gravity-gun', name: 'Gravity Gun', icon: '🌀', group: 'Guns', desc: 'Pulls you toward the aim. Hold Shift to repel yourself instead.', cooldown: 0.35,
+    use: function () {
+      var a = A.a, rep = A.O().down('ShiftLeft', 'ShiftRight'), s = rep ? -1 : 1;
+      A.push(a.ux * 650 * s, a.uy * 650 * s);
+      var pts = []; for (var i = 0; i <= 8; i++) pts.push({ x: a.ox + a.ux * i * 20 + rnd(-4, 4), y: a.oy + a.uy * i * 20 + rnd(-4, 4) });
+      A.beam(pts, rep ? '#ff9f43' : '#7c5cff', 4, 0.2);
+      A.blast(a.ox + a.ux * 90, a.oy + a.uy * 90, 140, a.ux * 700, a.uy * 700, { source: 'gravity' });
+      A.tone(220, 0.2, 'sine', rep ? 120 : 480, 0.5);
+    } });
+
+  D({ id: 'portal-gun', name: 'Portal Gun', icon: '🌌', group: 'Guns', desc: 'Click twice: two linked portals. Walk into one, leave from the other.', cooldown: 0.4,
+    use: function () {
+      var S = A.state('portal-gun'), a = A.a, r = hitscan(1000, false);
+      var n = S.n || 0; S.n = n + 1;
+      var idx = n % 2, col = idx ? '#ff9f43' : '#22d3ee';
+      A.find('portal').forEach(function (p) { if (p.idx === idx) p.dead = true; });
+      var e = A.add({ x: r.lx, y: r.ly, idx: idx, tag: 'portal', color: col, life: 600, cool: 0,
+        update: function (e) {
+          var c = A.center(); if (!c || A.time() < e.cool) return;
+          var other = A.find('portal').filter(function (p) { return p !== e; })[0];
+          if (!other || Math.hypot(c.x - e.x, c.y - e.y) > 26) return;
+          e.cool = other.cool = A.time() + 0.8;
+          var p = A.O().player(), dx = other.x - c.x, dy = other.y - c.y;
+          A.O().setPos(p, p.x + dx, p.y + dy);
+          for (var k = 0; k < 8 && A.O().inSolid(p); k++) A.O().setPos(p, p.x, p.y - 8);
+          F().burst(other.x, other.y, { count: 14, speed: 180, color: other.color, life: 0.5, size: 3, gravity: 0 });
+          A.tone(300, 0.2, 'sine', 900, 0.5);
+        },
+        draw: function (e, g, c) {
+          var s = c.toS(e.x, e.y); if (!s) return;
+          var t = e.age * 3;
+          g.strokeStyle = e.color; g.lineWidth = 4 * c.sc; g.shadowColor = e.color; g.shadowBlur = 12;
+          g.beginPath(); g.ellipse(s.x, s.y, 14 * c.sc, 24 * c.sc, 0, 0, 6.283); g.stroke();
+          g.globalAlpha = 0.45; g.fillStyle = e.color; g.beginPath(); g.ellipse(s.x, s.y, (9 + Math.sin(t) * 2) * c.sc, (17 + Math.cos(t) * 2) * c.sc, 0, 0, 6.283); g.fill();
+        } });
+      A.beam([{ x: a.ox, y: a.oy }, { x: r.x, y: r.y }], col, 3, 0.12);
+      A.tone(idx ? 700 : 500, 0.1, 'sine', idx ? 500 : 800, 0.5);
+      return !!e;
+    } });
+
+  D({ id: 'grapple-gun', name: 'Grapple Gun', icon: '🪝', group: 'Guns', desc: 'Hooks a wall and reels you straight to it.', cooldown: 0.5,
+    use: function () {
+      var a = A.a, r = hitscan(750, false);
+      A.find('grapple').forEach(function (e) { e.dead = true; });
+      if (!r.solid) { A.beam([{ x: a.ox, y: a.oy }, { x: r.x, y: r.y }], '#9aa4c4', 2, 0.15); A.tone(200, 0.1, 'triangle', 120, 0.4); return true; }
+      var tx = r.lx, ty = r.ly;
+      A.add({ x: tx, y: ty, tag: 'grapple', life: 1.4,
+        update: function (e) {
+          var c = A.center(); if (!c) return;
+          var dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy);
+          if (d < 34) { e.dead = true; A.setVel(A.plat().dx * 0.5, A.plat().dy * 0.5); return; }
+          A.setVel(dx / d * 820, dy / d * 820);
+        },
+        draw: function (e, g, c) {
+          var p = A.center(), s = c.toS(tx, ty), q = p && c.toS(p.x, p.y); if (!s || !q) return;
+          g.strokeStyle = '#d4d8ea'; g.lineWidth = 2 * c.sc; g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(s.x, s.y); g.stroke();
+          g.fillStyle = '#ffd166'; g.beginPath(); g.arc(s.x, s.y, 5 * c.sc, 0, 6.283); g.fill();
+        } });
+      A.tone(300, 0.15, 'square', 700, 0.4);
+    } });
+
+  D({ id: 'flamethrower', name: 'Flamethrower', icon: '🔥', group: 'Guns', desc: 'Hold to roast spikes in a short, hot cone.', auto: true, cooldown: 0.035,
+    use: function () {
+      var a = A.a;
+      shoot({ off: rnd(-0.18, 0.18), speed: rnd(300, 440), g: -120, life: 0.42, r: 7, color: 'rgba(255,140,40,.8)', pierce: true, trail: false,
+        draw: function (e, g, c) { var s = c.toS(e.x, e.y); if (!s) return; var k = 1 - e.age / e.life; g.globalAlpha = k * 0.8; g.fillStyle = k > 0.5 ? '#ffd166' : '#ff6b3d'; g.beginPath(); g.arc(s.x, s.y, (4 + 9 * (1 - k)) * c.sc, 0, 6.283); g.fill(); } });
+      if (Math.random() < 0.3) A.tone(rnd(90, 150), 0.05, 'sawtooth', null, 0.25);
+      if (Math.random() < 0.15) A.blast(a.ox + a.ux * 80, a.oy + a.uy * 80, 70, a.ux * 120, a.uy * 120, { source: 'flame' });
+    } });
+
+  D({ id: 'lightning-gun', name: 'Lightning Gun', icon: '⚡', group: 'Guns', desc: 'A zig-zag bolt that arcs onward and zaps nearby spikes.', cooldown: 0.55,
+    use: function () {
+      var a = A.a, r = hitscan(650, true), pts = [{ x: a.ox, y: a.oy }];
+      var len = r.dist, nx = -a.uy, ny = a.ux;
+      for (var d = 30; d < len; d += 30) { var j = rnd(-14, 14); pts.push({ x: a.ox + a.ux * d + nx * j, y: a.oy + a.uy * d + ny * j }); }
+      pts.push({ x: r.x, y: r.y });
+      A.beam(pts, '#fff35c', 3, 0.22);
+      r.haz.forEach(function (i) { A.destroy(i); });
+      var kill = 0;
+      A.O().instances(['spike', 'spike2', 'rocket']).forEach(function (i) {
+        if (kill >= 4 || Math.hypot(i.x - r.x, i.y - r.y) > 170) return;
+        A.beam([{ x: r.x, y: r.y }, { x: (r.x + i.x) / 2 + rnd(-10, 10), y: (r.y + i.y) / 2 + rnd(-10, 10) }, { x: i.x, y: i.y }], '#fff35c', 2, 0.25);
+        A.destroy(i); kill++;
+      });
+      F().burst(r.x, r.y, { count: 10, speed: 160, color: '#fff35c', life: 0.3, size: 3, gravity: 0 });
+      F().shake(3); A.tone(1800, 0.15, 'sawtooth', 200, 0.5);
+      A.blast(r.x, r.y, 70, a.ux * 300, a.uy * 300, { source: 'lightning' });
+    } });
+
+  D({ id: 'black-hole-gun', name: 'Black-Hole Gun', icon: '⚫', group: 'Guns', desc: 'Fires a singularity that drags you in and eats spikes.', cooldown: 3,
+    use: function () {
+      shoot({ speed: 520, r: 8, color: '#2b1b5a', life: 1.5, breaks: null,
+        onEnd: function (e) {
+          var hx = e.lastFree.x, hy = e.lastFree.y;
+          A.blast(hx, hy, 260, 0, 0, { source: 'blackhole', radial: -500 });
+          A.add({ x: hx, y: hy, life: 3, tag: 'hole',
+            update: function (h, dt) {
+              var c = A.center(); A.breakIn(h.x, h.y, 46, 'hazard');
+              if (!c) return;
+              var dx = h.x - c.x, dy = h.y - c.y, d = Math.hypot(dx, dy);
+              if (d < 280 && d > 8) { var k = (1 - d / 280) * 1500 * dt; A.push(dx / d * k, dy / d * k); }
+              if (d < 30) { var b = A.plat(); b.dx *= 0.9; b.dy *= 0.9; }
+            },
+            draw: function (h, g, c) {
+              var s = c.toS(h.x, h.y); if (!s) return; var k = Math.min(1, (3 - h.age) * 2);
+              for (var i = 0; i < 3; i++) { g.strokeStyle = 'rgba(160,110,255,' + (0.5 - i * 0.12) + ')'; g.lineWidth = 3 * c.sc; g.beginPath(); g.arc(s.x, s.y, (30 + i * 22 + Math.sin(h.age * 6 + i) * 4) * c.sc * k, h.age * (3 - i), h.age * (3 - i) + 4.4); g.stroke(); }
+              g.fillStyle = '#05010f'; g.beginPath(); g.arc(s.x, s.y, 20 * c.sc * k, 0, 6.283); g.fill();
+            } });
+        } });
+      muzzle('#7c5cff'); A.tone(100, 0.3, 'sine', 300, 0.6);
+    } });
+
+  D({ id: 'crossbow', name: 'Crossbow', icon: '🏹', group: 'Guns', desc: 'Arcing bolts that stick into walls and kill spikes.', cooldown: 0.65,
+    use: function () {
+      shoot({ speed: 1150, g: 380, r: 3, life: 3, color: '#d9b382', mode: 'stick', stickLife: 3, trail: false,
+        draw: function (e, g, c) {
+          var s = c.toS(e.x, e.y); if (!s) return; var ang = e.stuck ? e.ang : Math.atan2(e.vy, e.vx); e.ang = ang;
+          g.translate(s.x, s.y); g.rotate(ang); g.strokeStyle = '#d9b382'; g.lineWidth = 3 * c.sc; g.beginPath(); g.moveTo(-18 * c.sc, 0); g.lineTo(0, 0); g.stroke();
+          g.fillStyle = '#e8ecff'; g.beginPath(); g.moveTo(5 * c.sc, 0); g.lineTo(-3 * c.sc, -4 * c.sc); g.lineTo(-3 * c.sc, 4 * c.sc); g.fill();
+        } });
+      A.tone(250, 0.1, 'triangle', 90, 0.6); recoil(60);
+    } });
+
+  D({ id: 'paint-gun', name: 'Paint Gun', icon: '🎨', group: 'Guns', desc: 'Hold to splatter colourful paint everywhere.', auto: true, cooldown: 0.09,
+    use: function () {
+      var col = 'hsl(' + ((Math.random() * 360) | 0) + ',90%,60%)';
+      shoot({ off: rnd(-0.05, 0.05), speed: rnd(500, 700), g: 500, r: 5, life: 2, color: col, breaks: null,
+        onEnd: function (e) {
+          var blobs = []; for (var i = 0; i < 7; i++) blobs.push({ dx: rnd(-12, 12), dy: rnd(-12, 12), r: rnd(3, 9) });
+          A.add({ x: e.x, y: e.y, life: 7, draw: function (s, g, c) {
+            var p = c.toS(s.x, s.y); if (!p) return; g.globalAlpha = Math.min(1, (s.life - s.age) / 2); g.fillStyle = col;
+            blobs.forEach(function (b) { g.beginPath(); g.arc(p.x + b.dx * c.sc, p.y + b.dy * c.sc, b.r * c.sc, 0, 6.283); g.fill(); });
+          } });
+          F().burst(e.x, e.y, { count: 6, speed: 120, color: col, life: 0.4, size: 3 });
+        } });
+      A.tone(rnd(400, 700), 0.04, 'triangle', null, 0.25);
+    } });
+
+  D({ id: 'bubble-gun', name: 'Bubble Gun', icon: '🫧', group: 'Guns', desc: 'Floaty bubbles. Hop inside one to be lifted up.', cooldown: 0.28,
+    use: function () {
+      var a = A.a;
+      A.add({ x: a.ox + a.ux * 20, y: a.oy + a.uy * 20, vx: a.ux * 200, vy: a.uy * 200 - 20, r: 22, life: 5, tag: 'bubble', mode: 'bounce', bounce: 0.3,
+        update: function (e, dt) {
+          e.vx *= 1 - 1.2 * dt; e.vy += (-70 - e.vy) * 1.4 * dt;
+          var c = A.center(); if (!c) return;
+          if (Math.hypot(c.x - e.x, c.y - e.y) < e.r + 14) {
+            var b = A.plat(); b.dy = Math.max(-260, b.dy - 1500 * dt); e.x += (c.x - e.x) * 0.05; e.y += (c.y - e.y) * 0.05;
+          }
+        },
+        onEnd: function (e) { F().burst(e.x, e.y, { count: 8, speed: 90, color: '#bff4ff', life: 0.3, size: 2, gravity: 0 }); A.tone(900, 0.06, 'sine', 1400, 0.3); },
+        draw: function (e, g, c) {
+          var s = c.toS(e.x, e.y); if (!s) return; g.strokeStyle = 'rgba(190,240,255,.9)'; g.lineWidth = 2 * c.sc; g.fillStyle = 'rgba(160,220,255,.18)';
+          g.beginPath(); g.arc(s.x, s.y, e.r * c.sc, 0, 6.283); g.fill(); g.stroke();
+          g.fillStyle = 'rgba(255,255,255,.7)'; g.beginPath(); g.arc(s.x - e.r * .35 * c.sc, s.y - e.r * .35 * c.sc, e.r * .18 * c.sc, 0, 6.283); g.fill();
+        } });
+      A.tone(700, 0.08, 'sine', 1100, 0.3);
+    } });
+
+  D({ id: 'snowball-launcher', name: 'Snowball Launcher', icon: '❄️', group: 'Guns', desc: 'Bouncy snowballs that pelt spikes and shove friends.', auto: true, cooldown: 0.22,
+    use: function () {
+      shoot({ speed: 650, g: 520, r: 6, life: 2.2, color: '#f4fbff', mode: 'bounce', bounce: 0.55, trail: false,
+        onHit: function (e) { F().burst(e.x, e.y, { count: 5, speed: 90, color: '#fff', life: 0.3, size: 2 }); A.blast(e.x, e.y, 40, e.vx * 0.3, e.vy * 0.3 - 40, { source: 'snowball' }); } });
+      A.tone(rnd(300, 380), 0.05, 'triangle', 150, 0.3);
+    } });
+
+  D({ id: 'boomerang', name: 'Boomerang', icon: '🪃', group: 'Guns', desc: 'Flies out, slices every spike on the way and comes back.', cooldown: 0.6,
+    use: function () {
+      if (A.find('boomerang').length) return false;
+      shoot({ speed: 720, r: 10, life: 3, color: '#ffb347', breaks: 'hazard', pierce: true, mode: 'pass', tag: 'boomerang', emoji: '🪃', trail: false,
+        update: function (e, dt) {
+          if (e.age > 0.65) {
+            var c = A.center(); if (!c) { e.dead = true; return; }
+            var dx = c.x - e.x, dy = c.y - e.y, d = Math.hypot(dx, dy);
+            if (d < 26) { e.dead = true; return; }
+            e.vx += (dx / d * 900 - e.vx) * Math.min(1, 8 * dt); e.vy += (dy / d * 900 - e.vy) * Math.min(1, 8 * dt);
+          }
+          e.rot = (e.rot || 0) + 18 * dt;
+        },
+        draw: function (e, g, c) { var s = c.toS(e.x, e.y); if (!s) return; g.translate(s.x, s.y); g.rotate(e.rot || 0); g.font = 26 * c.sc + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🪃', 0, 0); } });
+      A.tone(400, 0.2, 'triangle', 700, 0.4);
+    } });
+
+  // ===========================================================================
+  // Explosives (5)
+  // ===========================================================================
+  D({ id: 'grenade', name: 'Grenade', icon: '💣', group: 'Explosives', desc: 'Bouncing grenade with a 2 second fuse.', cooldown: 0.8,
+    use: function () {
+      var a = A.a, sp = Math.min(850, 300 + a.dist * 1.2);
+      shoot({ speed: sp, g: 900, r: 7, life: 2, color: '#6b7a4a', breaks: null, mode: 'bounce', bounce: 0.45, trail: false, emoji: '💣',
+        onEnd: function (e) { A.explode(e.x, e.y, 100, { power: 850, source: 'grenade' }); } });
+      A.tone(300, 0.08, 'square', 200, 0.4);
+    } });
+
+  D({ id: 'sticky-bomb', name: 'Sticky Bomb', icon: '🧨', group: 'Explosives', desc: 'Sticks where it lands. Use again to detonate it.', cooldown: 0.3,
+    use: function () {
+      var live = A.find('sticky');
+      if (live.length) { live.forEach(function (e) { e.dead = true; A.explode(e.x, e.y, 95, { power: 900, source: 'sticky' }); }); return true; }
+      shoot({ speed: 700, g: 650, r: 7, life: 8, color: '#ff5a5a', breaks: null, mode: 'stick', tag: 'sticky', trail: false,
+        update: function (e) { if (e.stuck && e.age - e.stuckAt > 3) { e.dead = true; A.explode(e.x, e.y, 95, { power: 900, source: 'sticky' }); } },
+        draw: function (e, g, c) { var s = c.toS(e.x, e.y); if (!s) return; g.fillStyle = Math.floor(e.age * 6) % 2 ? '#ff5a5a' : '#ffd0d0'; g.beginPath(); g.arc(s.x, s.y, 7 * c.sc, 0, 6.283); g.fill(); g.strokeStyle = '#300'; g.lineWidth = 2 * c.sc; g.stroke(); } });
+      A.tone(250, 0.06, 'square', 400, 0.4);
+    } });
+
+  D({ id: 'dynamite', name: 'Dynamite', icon: '🧱', group: 'Explosives', desc: 'Toss a stick. Huge blast after 2.5 seconds.', cooldown: 1.2,
+    use: function () {
+      var a = A.a;
+      shoot({ speed: 260, g: 900, r: 8, life: 2.5, color: '#c0392b', breaks: null, mode: 'bounce', bounce: 0.2, trail: false,
+        onEnd: function (e) { A.explode(e.x, e.y, 150, { power: 1050, source: 'dynamite' }); },
+        update: function (e) { if (Math.random() < 0.5) F().burst(e.x, e.y - 8, { count: 1, speed: 60, color: '#ffd166', life: 0.25, size: 2, gravity: -100 }); },
+        draw: function (e, g, c) {
+          var s = c.toS(e.x, e.y); if (!s) return; g.translate(s.x, s.y); g.rotate(e.age * 2);
+          g.fillStyle = '#c0392b'; g.fillRect(-4 * c.sc, -11 * c.sc, 8 * c.sc, 22 * c.sc); g.strokeStyle = '#ffd166'; g.lineWidth = 2 * c.sc; g.beginPath(); g.moveTo(0, -11 * c.sc); g.lineTo(3 * c.sc, -16 * c.sc); g.stroke();
+        } });
+      A.tone(200, 0.1, 'square', 300, 0.4);
+    } });
+
+  D({ id: 'mine', name: 'Mine', icon: '🟠', group: 'Explosives', desc: 'Drop it. It arms after a second and blows when you step near.', cooldown: 0.8,
+    use: function () {
+      var d = dropPoint();
+      var mines = A.find('mine'); if (mines.length >= 5) mines[0].dead = true;
+      A.add({ x: d.x, y: d.y, vx: 0, vy: 0, g: 900, mode: 'stick', tag: 'mine', life: 120, r: 6,
+        update: function (e) {
+          if (!e.stuck || e.age - e.stuckAt < 1) return;
+          var c = A.center(); if (!c) return;
+          if (Math.hypot(c.x - e.x, c.bottom - e.y) < 34) { e.dead = true; A.explode(e.x, e.y, 85, { power: 1100, source: 'mine' }); }
+        },
+        draw: function (e, g, c) {
+          var s = c.toS(e.x, e.y); if (!s) return; var armed = e.stuck && e.age - e.stuckAt > 1;
+          g.fillStyle = '#444b63'; g.beginPath(); g.ellipse(s.x, s.y, 11 * c.sc, 5 * c.sc, 0, Math.PI, 0); g.fill();
+          g.fillStyle = armed && Math.floor(e.age * 4) % 2 ? '#ff3b3b' : '#7a2020'; g.beginPath(); g.arc(s.x, s.y - 4 * c.sc, 2.5 * c.sc, 0, 6.283); g.fill();
+        } });
+      A.tone(180, 0.1, 'square', 120, 0.4);
+    } });
+
+  D({ id: 'nuke', name: 'Nuke', icon: '☢️', group: 'Explosives', desc: 'Calls a tactical nuke on the cursor. Wipes every hazard around it.', cooldown: 10,
+    use: function () {
+      var a = A.a, tx = a.tx, ty = a.ty;
+      A.say('NUKE INCOMING', '#ff5252'); A.tone(120, 1.4, 'sawtooth', 700, 0.6);
+      A.add({ x: tx, y: ty, life: 1.5, onEnd: function () {
+        var f = F();
+        A.explode(tx, ty, 420, { power: 1500, brk: 'hazard', source: 'nuke', color: '#fff2c6' });
+        f.burst(tx, ty, { count: 60, speed: 700, color: '#fff2c6', life: 1.2, size: 8, gravity: 0 });
+        f.shake(22);
+        A.add({ x: tx, y: ty, life: 0.9, draw: function (e, g, c) { g.globalAlpha = Math.max(0, 1 - e.age / e.life); g.fillStyle = '#fff'; g.fillRect(0, 0, c.info.width, c.info.height); } });
+      },
+      draw: function (e, g, c) {
+        var s = c.toS(tx, ty); if (!s) return; var k = e.age / e.life;
+        g.strokeStyle = 'rgba(255,60,60,' + (0.4 + 0.5 * Math.abs(Math.sin(e.age * 10))) + ')'; g.lineWidth = 3;
+        g.beginPath(); g.arc(s.x, s.y, 420 * c.sc * k, 0, 6.283); g.stroke(); g.beginPath(); g.arc(s.x, s.y, 20, 0, 6.283); g.stroke();
+      } });
+    } });
+
+  // ===========================================================================
+  // Movement (7)
+  // ===========================================================================
+  D({ id: 'jetpack', name: 'Jetpack', icon: '🎒', group: 'Movement', desc: 'Hold for upward thrust. Fuel refills on the ground.', auto: true, cooldown: 0,
+    meter: function () { return A.state('jetpack', function () { return { fuel: 1 }; }).fuel; },
+    use: function () {
+      var S = A.state('jetpack', function () { return { fuel: 1 }; }), b = A.plat(), dt = A.dt;
+      if (S.fuel <= 0.02) return false;
+      S.fuel = Math.max(0, S.fuel - dt / 2.2); S.lastUse = A.time();
+      b.dy = Math.max(-430, b.dy - 2300 * dt);
+      var c = A.center(); F().burst(c.x, c.bottom, { count: 2, speed: 160, angle: Math.PI / 2, spread: 0.5, colors: ['#ffb347', '#ff6b3d'], life: 0.35, size: 4, gravity: 0 });
+      if (Math.random() < 0.3) A.tone(rnd(90, 130), 0.05, 'sawtooth', null, 0.25);
+    },
+    always: true,
+    tick: function (A2, dt) {
+      var S = A2.state('jetpack', function () { return { fuel: 1 }; });
+      if (A2.onFloor()) S.fuel = Math.min(1, S.fuel + dt / 1.2);
+    } });
+
+  D({ id: 'glider', name: 'Glider', icon: '🪁', group: 'Movement', desc: 'While held in the air you drift down slowly and keep your speed. Click to flap.', cooldown: 0.9,
+    use: function () { A.push(0, -320); A.sfx('whoosh'); },
+    tick: function (A2, dt) {
+      var b = A2.plat(), S = A2.state('glider'); S.on = false;
+      if (A2.onFloor()) return;
+      if (b.dy > 130) { b.dy = 130; S.on = true; }
+      if (S.on && Math.abs(b.dx) > 60 && Math.abs(b.dx) < 480) A2.push(Math.sign(b.dx) * 260 * dt, 0);
+    },
+    draw: function (A2, g, c) {
+      if (!A2.state('glider').on) return; var p = A2.center(), s = p && c.toS(p.x, p.y - 30); if (!s) return;
+      g.strokeStyle = '#22d3ee'; g.lineWidth = 4 * c.sc; g.beginPath(); g.moveTo(s.x - 34 * c.sc, s.y + 8 * c.sc); g.quadraticCurveTo(s.x, s.y - 18 * c.sc, s.x + 34 * c.sc, s.y + 8 * c.sc); g.stroke();
+    } });
+
+  D({ id: 'spring-shoes', name: 'Spring Shoes', icon: '👟', group: 'Movement', desc: 'Jump 60% higher while this is selected. Click to bounce.', cooldown: 0.5,
+    use: function () { if (!A.onFloor()) return false; A.push(0, -420); F().burst(A.center().x, A.center().bottom, { count: 8, speed: 120, angle: -Math.PI / 2, spread: 2.2, color: '#a3e635', life: 0.3, size: 3 }); A.tone(300, 0.1, 'square', 700, 0.5); },
+    tick: function (A2) { var b = A2.plat(); A2.O().scale(b, 'jumpStrength', 1.6); },
+    off: function () { var b = A.plat(); if (b) A.O().unset(b, 'jumpStrength'); } });
+
+  D({ id: 'teleport-pearl', name: 'Teleport Pearl', icon: '🔮', group: 'Movement', desc: 'Throw it. When it lands you teleport there.', cooldown: 1.2,
+    use: function () {
+      var a = A.a, sp = Math.min(900, 280 + a.dist * 1.4);
+      shoot({ speed: sp, g: 800, r: 7, life: 3, color: '#b366ff', breaks: null, trail: true,
+        onEnd: function (e) {
+          var p = A.O().player(), c = A.center(); if (!p || !c) return;
+          var tx = e.lastFree.x, ty = e.lastFree.y;
+          F().burst(c.x, c.y, { count: 14, speed: 150, color: '#b366ff', life: 0.5, size: 3, gravity: 0 });
+          A.O().setPos(p, p.x + tx - c.x, p.y + ty - c.y);
+          for (var k = 0; k < 10 && A.O().inSolid(p); k++) A.O().setPos(p, p.x, p.y - 8);
+          var b = A.plat(); b.dy = 0;
+          F().burst(tx, ty, { count: 14, speed: 150, color: '#b366ff', life: 0.5, size: 3, gravity: 0 }); A.tone(900, 0.2, 'sine', 300, 0.6);
+        } });
+      A.tone(500, 0.08, 'sine', 800, 0.4);
+    } });
+
+  D({ id: 'balloon', name: 'Balloon', icon: '🎈', group: 'Movement', desc: 'Float gently upward for 3 seconds.', cooldown: 5, always: true,
+    use: function () { A.state('balloon').until = A.time() + 3; A.tone(500, 0.2, 'sine', 900, 0.4); },
+    tick: function (A2, dt) {
+      var S = A2.state('balloon'); S.on = A2.time() < (S.until || 0);
+      if (!S.on) return;
+      var b = A2.plat(); b.dy += (-170 - b.dy) * Math.min(1, 5 * dt);
+      if (!S.vis) {
+        S.vis = true;
+        A2.add({ x: 0, y: 0, life: 3.05, draw: function (e, g, c) {
+          var p = A2.center(), s = p && c.toS(p.x, p.y - 62), q = p && c.toS(p.x, p.y - 20); if (!s || !q) return;
+          g.font = 40 * c.sc + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🎈', s.x, s.y);
+          g.strokeStyle = '#ddd'; g.lineWidth = 1; g.beginPath(); g.moveTo(s.x, s.y + 18 * c.sc); g.lineTo(q.x, q.y); g.stroke();
+        }, onEnd: function () { S.vis = false; } });
+      }
+    } });
+
+  D({ id: 'umbrella', name: 'Umbrella', icon: '☂️', group: 'Movement', desc: 'Falls like a feather while selected. Click for an updraft.', cooldown: 1.5,
+    use: function () { A.push(0, -260); A.sfx('whoosh'); },
+    tick: function (A2) {
+      var b = A2.plat(), S = A2.state('umbrella'); S.on = false;
+      if (!A2.onFloor() && b.dy > 55) { b.dy = 55; S.on = true; }
+    },
+    draw: function (A2, g, c) {
+      if (!A2.state('umbrella').on) return; var p = A2.center(), s = p && c.toS(p.x, p.y - 36); if (!s) return;
+      g.font = 36 * c.sc + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('☂️', s.x, s.y);
+    } });
+
+  D({ id: 'human-cannon', name: 'Human Cannon', icon: '🎪', group: 'Movement', desc: 'Fires YOU along the aim at high speed.', cooldown: 1.6,
+    use: function () {
+      var a = A.a;
+      A.setVel(a.ux * 1150, a.uy * 1150 - (a.uy > 0.5 ? 0 : 60));
+      F().burst(a.ox, a.oy, { count: 18, speed: 300, angle: a.ang + Math.PI, spread: 0.8, colors: ['#ff9f43', '#ffd166', '#888'], life: 0.5, size: 4, gravity: 100 });
+      F().shake(9); A.sfx('boom');
+      A.blast(a.ox, a.oy, 100, -a.ux * 400, -a.uy * 400, { source: 'cannon' });
+    } });
+
+  // ===========================================================================
+  // Builders (4)
+  // ===========================================================================
+  D({ id: 'block-placer', name: 'Block Placer', icon: '🟦', group: 'Builders', desc: 'Puts a 32x32 block at the cursor (50 at a time, gone on restart).', cooldown: 0.12,
+    use: function () {
+      var a = A.a, d = Math.min(a.dist, 420);
+      var cx = Math.round((a.ox + a.ux * d) / 16) * 16, cy = Math.round((a.oy + a.uy * d) / 16) * 16;
+      var inst = A.place('solid', cx, cy, 32, 32, 'block', 50);
+      if (!inst) return false;
+      if (A.O().overlap(A.O().player(), inst)) { A.destroy(inst); A.say('too close', '#ff9f43'); return false; }
+      F().burst(cx, cy, { count: 6, speed: 90, color: '#5b8cff', life: 0.3, size: 3 }); A.tone(260, 0.05, 'square', null, 0.4);
+    } });
+
+  D({ id: 'bridge-builder', name: 'Bridge Builder', icon: '🌉', group: 'Builders', desc: 'Lays a see-through platform line in the aim direction.', cooldown: 0.8,
+    use: function () {
+      var a = A.a, n = 0;
+      for (var i = 2; i <= 11; i++) {
+        var px = Math.round((a.ox + a.ux * i * 32) / 8) * 8, py = Math.round((a.oy + a.uy * i * 32) / 8) * 8;
+        if (A.place('jumpthrough', px, py, 32, 10, 'bridge', 40)) { n++; F().burst(px, py, { count: 1, speed: 40, color: '#e8c07a', life: 0.3, size: 2 }); }
+      }
+      if (!n) return false;
+      A.tone(350, 0.12, 'triangle', 600, 0.4);
+    } });
+
+  D({ id: 'trampoline-placer', name: 'Trampoline Placer', icon: '🦘', group: 'Builders', desc: 'Drops a bouncy pad at the cursor. Land on it and fly.', cooldown: 0.5,
+    use: function () {
+      var a = A.a, d = Math.min(a.dist, 420);
+      var inst = A.place('jumpboost', a.ox + a.ux * d, a.oy + a.uy * d, 0, 0, 'pad', 8);
+      if (!inst) return false;
+      F().burst(inst.x, inst.y, { count: 8, speed: 120, color: '#a3e635', life: 0.35, size: 3 }); A.tone(400, 0.1, 'sine', 800, 0.4);
+    } });
+
+  D({ id: 'eraser-gun', name: 'Eraser Gun', icon: '🧽', group: 'Builders', desc: 'Click a block or spike to delete it. It returns on restart.', cooldown: 0.15, auto: true,
+    use: function () {
+      var a = A.a, inst = A.pickAt(a.tx, a.ty);
+      if (!inst) return false;
+      F().burst(a.tx, a.ty, { count: 10, speed: 140, color: '#ffffff', life: 0.4, size: 3, gravity: 200 });
+      A.beam([{ x: a.ox, y: a.oy }, { x: a.tx, y: a.ty }], '#ffffff', 2, 0.1);
+      A.destroy(inst); A.tone(700, 0.06, 'square', 300, 0.4);
+    } });
+
+  // ===========================================================================
+  // Melee & fun (6)
+  // ===========================================================================
+  D({ id: 'sword', name: 'Sword', icon: '⚔️', group: 'Melee & fun', desc: 'Quick slash that cuts spikes and lunges you forward.', cooldown: 0.4,
+    use: function () { var a = A.a; A.melee({ reach: 55, r: 42, knock: 520, color: '#d9e2ff', source: 'sword' }); A.push(a.ux * 220, a.uy * 120); A.tone(700, 0.08, 'sawtooth', 300, 0.4); } });
+
+  D({ id: 'hammer', name: 'Hammer', icon: '🔨', group: 'Melee & fun', desc: 'Heavy smash. Shatters blocks AND spikes, shakes the screen.', cooldown: 0.9,
+    use: function () {
+      var a = A.a;
+      A.melee({ reach: 50, r: 72, brk: 'all', knock: 850, w: 10, color: '#ffb347', source: 'hammer' });
+      F().shake(11); A.sfx('boom'); F().burst(a.ox + a.ux * 50, a.oy + a.uy * 50, { count: 14, speed: 220, color: '#ffb347', life: 0.4, size: 4 });
+    } });
+
+  D({ id: 'lightsaber', name: 'Lightsaber', icon: '🗡️', group: 'Melee & fun', desc: 'Hold to whirl a glowing blade that eats spikes and rockets.', auto: true, cooldown: 0.17,
+    use: function () { A.melee({ reach: 62, r: 54, knock: 380, color: '#6ee7ff', glow: true, w: 7, source: 'lightsaber' }); A.tone(rnd(160, 200), 0.1, 'sawtooth', 90, 0.35); } });
+
+  D({ id: 'rubber-chicken', name: 'Rubber Chicken', icon: '🐔', group: 'Melee & fun', desc: 'Throw a squeaky chicken. It bounces and bonks whoever it meets.', cooldown: 0.7,
+    use: function () {
+      shoot({ speed: 700, g: 800, r: 9, life: 4, color: '#fff', breaks: null, mode: 'bounce', bounce: 0.75, emoji: '🐔', trail: false,
+        onHit: function (e) { A.tone(rnd(900, 1300), 0.12, 'square', 600, 0.5); F().text('SQUEAK', e.x, e.y - 12, { size: 12, color: '#ffd166', life: 0.6 }); A.blast(e.x, e.y, 55, e.vx * 0.8, e.vy * 0.8 - 100, { source: 'chicken' }); } });
+      A.tone(1100, 0.1, 'square', 1500, 0.5);
+    } });
+
+  D({ id: 'banana-peel', name: 'Banana Peel', icon: '🍌', group: 'Melee & fun', desc: 'Drop a peel. Whoever steps on it slips and slides away.', cooldown: 0.6,
+    use: function () {
+      var c = A.center(); if (A.find('peel').length >= 6) A.find('peel')[0].dead = true;
+      var a = A.a;
+      A.add({ x: c.x + (a.ux > 0 ? 40 : -40), y: c.bottom - 4, life: 90, tag: 'peel',
+        update: function (e) {
+          var p = A.center(); if (!p || Math.abs(p.x - e.x) > 22 || Math.abs(p.bottom - e.y) > 26) return;
+          e.dead = true; var b = A.plat(), dir = Math.abs(b.dx) > 20 ? Math.sign(b.dx) : (Math.random() < 0.5 ? -1 : 1);
+          A.push(dir * rnd(380, 760), -170); A.say('SLIP!', '#ffe08a'); A.tone(700, 0.3, 'triangle', 150, 0.5);
+        },
+        draw: function (e, g, c2) { var s = c2.toS(e.x, e.y); if (!s) return; g.font = 22 * c2.sc + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText('🍌', s.x, s.y + 6 * c2.sc); } });
+      A.tone(300, 0.08, 'square', 200, 0.4);
+    } });
+
+  D({ id: 'confetti-cannon', name: 'Confetti Cannon', icon: '🎉', group: 'Melee & fun', desc: 'Pure party. Rainbow confetti and a loud pop.', cooldown: 0.6,
+    use: function () {
+      var a = A.a;
+      F().burst(a.ox + a.ux * 22, a.oy + a.uy * 22, { count: 70, speed: 520, angle: a.ang, spread: 0.7, color: 'rainbow', life: 1.8, size: 4, gravity: 420, drag: 0.8, shape: 'square' });
+      F().burst(a.ox + a.ux * 22, a.oy + a.uy * 22, { count: 25, speed: 380, angle: a.ang, spread: 0.9, color: 'rainbow', life: 1.8, size: 5, gravity: 300, shape: 'star' });
+      F().shake(4); A.tone(180, 0.15, 'sawtooth', 40, 0.9); A.sfx('win'); A.push(-a.ux * 90, -a.uy * 60);
+    } });
+})();
+
+})();
+
+// ----- mods/multiplayer.js -----
+;(function(){
+// OvO Client - Multiplayer: play together over PeerJS (peer-to-peer, the host relays).
+// Rooms with a short code, see each other as see-through runners, races with a countdown,
+// quick chat and item hits. Only game state and chat are ever sent; every incoming
+// message is checked and dropped if it looks wrong. Nothing touches the game's save.
+(function () {
+  'use strict';
+  var M = OvOMods;
+  var O = function () { return M.ovo; };
+  var CAT = 'Multiplayer';
+  var MOD = 'multiplayer';
+  var PEERJS_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+  var PREFIX = 'ovoclient-';
+  var CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
+  var HZ = 15, MAX_PLAYERS = 8, INTERP_MS = 100, VCAP = 2000;
+  var MAX_CODE = 200000; // biggest race map code; fits in one data-channel message
+  var COLORS = ['#ff4d6d', '#22d3ee', '#3ee08f', '#ffd166', '#a78bfa', '#ff9f43', '#f472b6', '#60a5fa'];
+
+  // ---------------------------------------------------------------------------
+  // Saved profile (name + colour)
+  // ---------------------------------------------------------------------------
+  function prof() {
+    var d = M._store.data; d.multiplayer = d.multiplayer || {};
+    var p = d.multiplayer;
+    if (!p.name) { p.name = 'Player' + String(100 + Math.floor(Math.random() * 900)); M._save(); }
+    if (!/^#[0-9a-f]{6}$/i.test(p.color || '')) { p.color = COLORS[Math.floor(Math.random() * COLORS.length)]; M._save(); }
+    return p;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Validation helpers (everything from the network goes through these)
+  // ---------------------------------------------------------------------------
+  function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function num(v, lim) { return typeof v === 'number' && isFinite(v) && Math.abs(v) <= (lim || 1e7); }
+  function int(v, lo, hi) { return typeof v === 'number' && Math.floor(v) === v && v >= lo && v <= hi; }
+  function str(v, max) { return typeof v === 'string' && v.length <= max; }
+  function cleanText(v, max) { return String(v).replace(/[\u0000-\u001f\u007f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max); }
+  function cleanName(v) { return str(v, 64) ? (cleanText(v, 16) || 'Player') : null; }
+  function cleanColor(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null; }
+  function cleanWhere(v) { return str(v, 80) ? v : null; }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // ---------------------------------------------------------------------------
+  // Loading PeerJS (once, from the CDN)
+  // ---------------------------------------------------------------------------
+  var peerLib = null;
+  function loadPeerJS() {
+    if (window.Peer) return Promise.resolve(window.Peer);
+    if (peerLib) return peerLib;
+    peerLib = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      var done = false;
+      var fail = function (why) { if (done) return; done = true; peerLib = null; if (s.parentNode) s.parentNode.removeChild(s); reject(new Error(why)); };
+      var t = setTimeout(function () { fail('Loading PeerJS timed out. Check your connection (cdn.jsdelivr.net must be reachable).'); }, 15000);
+      s.src = PEERJS_URL;
+      s.async = true;
+      s.onload = function () { clearTimeout(t); if (done) return; if (window.Peer) { done = true; resolve(window.Peer); } else fail('PeerJS loaded but did not start.'); };
+      s.onerror = function () { clearTimeout(t); fail('Could not load PeerJS from cdn.jsdelivr.net (offline, blocked by an ad blocker or by the network?).'); };
+      (document.head || document.documentElement).appendChild(s);
+    });
+    return peerLib;
+  }
+
+  function newCode() { var c = ''; for (var i = 0; i < 6; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]; return c; }
+  function normCode(v) { var c = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return /^[A-HJ-NP-Z2-9]{6}$/.test(c) ? c : null; }
+
+  // ---------------------------------------------------------------------------
+  // Session state
+  // ---------------------------------------------------------------------------
+  var S = null; // { role, code, peer, conn (joiner), conns {id: conn} (host), myId, nextId, players {}, status }
+  var status = 'idle', statusText = ''; // idle | connecting | connected
+  var race = null;   // { rid, kind, level, map, code, name, where, phase: 'load'|'count'|'go', n, t0, done: {id: time}, finished }
+  var frozen = false;
+  var netTimer = 0, offDraw = null, offTick = null, offBlast = null, offLevel = null, hudEl = null, chatEl = null, lastSent = { t: 0, key: '' };
+  var lastFacing = 1, countText = '', countUntil = 0;
+
+  function me() { return S && S.players[S.myId]; }
+  function isHost() { return !!(S && S.role === 'host'); }
+  function connected() { return !!(S && status === 'connected'); }
+  function refreshUi() { if (M.client && M.client.ui) M.client.ui.render(); }
+  function setStatus(s, text) { status = s; statusText = text || ''; refreshUi(); }
+
+  // --- where am I (and how to turn local positions into shared ones) --------------
+  /** A built-in map by id, or null. Own properties only: ids can come from other players ('__proto__'...). */
+  function builtin(id) {
+    var b = M.maps && M.maps.builtins;
+    return typeof id === 'string' && b && Object.prototype.hasOwnProperty.call(b, id) ? b[id] : null;
+  }
+  function mapKey(a) { return 'map:' + (builtin(a.id) ? a.id : String(a.map.name || 'map')).slice(0, 70); }
+  /** { where, ox, oy, ok } - ok is false while a custom map is being rebuilt. */
+  function place() {
+    var o = O(), a = M.maps && M.maps.active();
+    if (a && o.layoutName() === M.maps.HOST) {
+      if (!a.origin) return { where: mapKey(a), ox: 0, oy: 0, ok: false };
+      return { where: mapKey(a), ox: a.origin.x, oy: a.origin.y, ok: true };
+    }
+    return { where: o.layoutName() || '', ox: 0, oy: 0, ok: true };
+  }
+  function whereLabel(w) {
+    if (!w) return 'menu';
+    if (w.indexOf('map:') === 0) {
+      var id = w.slice(4), b = builtin(id);
+      return 'Map: ' + (b && typeof b.name === 'string' ? b.name.replace('Only Up: ', '') : id);
+    }
+    return w;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sending
+  // ---------------------------------------------------------------------------
+  function sendTo(conn, msg) { try { if (conn && conn.open) conn.send(msg); } catch (e) { /* closed */ } }
+  /** Host: send to every joiner except one id. */
+  function toOthers(msg, exceptId) {
+    if (!isHost()) return;
+    Object.keys(S.conns).forEach(function (id) { if (Number(id) !== exceptId) sendTo(S.conns[id], msg); });
+  }
+  /** Host: send to every joiner and handle it here too. */
+  function toAll(msg) { toOthers(msg, -1); onFromHost(msg); }
+  /** Player -> host (the host handles its own messages directly). */
+  function up(msg) {
+    if (!S) return;
+    if (isHost()) onFromPlayer(S.myId, msg); else sendTo(S.conn, msg);
+  }
+
+  function myState() {
+    var o = O(), p = o.player(), b = o.platform(), pl = place();
+    var st = { t: 'st', w: pl.where };
+    if (p && pl.ok) {
+      st.x = Math.round(p.x - pl.ox); st.y = Math.round(p.y - pl.oy);
+      var dx = b ? b.dx : 0;
+      if (dx > 5) lastFacing = 1; else if (dx < -5) lastFacing = -1;
+      st.f = lastFacing; st.m = Math.abs(dx) > 10 ? 1 : 0; st.a = o.onFloor() ? 0 : 1;
+    }
+    return st;
+  }
+  function sendState(force) {
+    if (!connected()) return;
+    var st = myState(), key = JSON.stringify(st), now = performance.now();
+    var m = me(); if (m) applyState(m, st, now);
+    if (!force && key === lastSent.key && now - lastSent.t < 500) return;
+    lastSent = { t: now, key: key };
+    if (isHost()) { st.id = S.myId; toOthers(st, -1); } else sendTo(S.conn, st);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Receiving: validation
+  // ---------------------------------------------------------------------------
+  /** State fields shared by player->host and host->player 'st'. Returns a clean copy or null. */
+  function cleanState(m) {
+    var w = cleanWhere(m.w); if (w === null) return null;
+    var st = { w: w };
+    if (m.x !== undefined || m.y !== undefined) {
+      if (!num(m.x, 1e6) || !num(m.y, 1e6)) return null;
+      st.x = m.x; st.y = m.y;
+      st.f = m.f === -1 ? -1 : 1; st.m = m.m === 1 ? 1 : 0; st.a = m.a === 1 ? 1 : 0;
+    }
+    return st;
+  }
+  function applyState(p, st, now) {
+    if (p.w !== st.w || st.x === undefined) p.buf = [];
+    p.w = st.w; p.seen = now;
+    if (st.x === undefined) { p.x = p.y = undefined; return; }
+    var last = p.buf[p.buf.length - 1];
+    if (last && (Math.abs(last.x - st.x) > 600 || Math.abs(last.y - st.y) > 600)) p.buf = []; // teleport / respawn: snap
+    p.x = st.x; p.y = st.y; p.f = st.f; p.m = st.m; p.a = st.a;
+    p.buf.push({ t: now, x: st.x, y: st.y });
+    if (p.buf.length > 12) p.buf.shift();
+  }
+  function addPlayer(id, name, color) {
+    var p = S.players[id] || (S.players[id] = { id: id, buf: [], seen: performance.now() });
+    p.name = name; p.color = color;
+    return p;
+  }
+
+  // Simple per-sender rate limits.
+  function bucket(obj, key, perSec, burst) {
+    var now = performance.now(), b = obj[key] || (obj[key] = { n: burst, t: now });
+    b.n = Math.min(burst, b.n + (now - b.t) / 1000 * perSec); b.t = now;
+    if (b.n < 1) return false;
+    b.n -= 1; return true;
+  }
+
+  // --- host side: messages from a player (or from the host itself) -----------------
+  function onFromPlayer(id, m) {
+    if (!S || !isObj(m) || typeof m.t !== 'string') return;
+    var p = S.players[id]; if (!p) return;
+    var lim = S.limits[id] || (S.limits[id] = {});
+    if (id !== S.myId && !bucket(lim, 'all', 60, 120)) return;
+    switch (m.t) {
+      case 'st': {
+        var st = cleanState(m); if (!st) return;
+        applyState(p, st, performance.now());
+        st.t = 'st'; st.id = id;
+        toOthers(st, id);
+        return;
+      }
+      case 'info': {
+        var n = cleanName(m.name), c = cleanColor(m.color); if (!n || !c) return;
+        toAll({ t: 'info', id: id, name: n, color: c });
+        return;
+      }
+      case 'chat': {
+        if (!str(m.text, 400)) return;
+        var text = cleanText(m.text, 80); if (!text) return;
+        if (!bucket(lim, 'chat', 0.5, 5)) return;
+        toAll({ t: 'chat', id: id, text: text });
+        return;
+      }
+      case 'blast': {
+        var w = cleanWhere(m.w);
+        if (w === null || !num(m.x, 1e6) || !num(m.y, 1e6) || !num(m.r, 1e6) || m.r <= 0 || !num(m.fx, 1e6) || !num(m.fy, 1e6)) return;
+        if (!bucket(lim, 'blast', 20, 40)) return;
+        var r = Math.min(m.r, 3000), fx = clamp(m.fx, -VCAP, VCAP), fy = clamp(m.fy, -VCAP, VCAP);
+        Object.keys(S.players).forEach(function (k) {
+          var q = S.players[k], qid = Number(k);
+          if (qid === id || q.w !== w || q.x === undefined) return;
+          var dx = q.x - m.x, dy = q.y - m.y;
+          if (dx * dx + dy * dy > r * r) return;
+          var hit = { t: 'hit', id: id, fx: fx, fy: fy };
+          if (qid === S.myId) onFromHost(hit); else sendTo(S.conns[qid], hit);
+        });
+        return;
+      }
+      case 'fin': {
+        if (!race || race.phase !== 'go' || m.rid !== race.rid || !num(m.time, 1e5) || m.time < 1 || race.done[id] !== undefined) return;
+        toAll({ t: 'fin', id: id, rid: race.rid, time: Math.round(m.time * 1000) / 1000 });
+        return;
+      }
+    }
+  }
+
+  // --- player side: messages from the host (the host also runs these for itself) ---
+  function onFromHost(m) {
+    if (!S || !isObj(m) || typeof m.t !== 'string') return;
+    var now = performance.now();
+    switch (m.t) {
+      case 'welcome': {
+        if (isHost() || !int(m.id, 1, 1e6) || !Array.isArray(m.players) || m.players.length > MAX_PLAYERS) return;
+        S.myId = m.id;
+        var mine = prof();
+        addPlayer(m.id, cleanName(mine.name), mine.color).me = true;
+        m.players.forEach(function (q) {
+          if (!isObj(q) || !int(q.id, 1, 1e6) || q.id === m.id) return;
+          var n = cleanName(q.name), c = cleanColor(q.color); if (!n || !c) return;
+          addPlayer(q.id, n, c).host = q.id === 1;
+        });
+        clearTimeout(S.joinTimer);
+        startSession();
+        M.notify('Multiplayer', 'Joined room ' + S.code, 'on');
+        return;
+      }
+      case 'join': {
+        if (!int(m.id, 1, 1e6) || m.id === S.myId || S.players[m.id]) return;
+        if (Object.keys(S.players).length >= MAX_PLAYERS) return;
+        var jn = cleanName(m.name), jc = cleanColor(m.color); if (!jn || !jc) return;
+        addPlayer(m.id, jn, jc); M.notify('Multiplayer', jn + ' joined', 'info');
+        refreshUi(); return;
+      }
+      case 'info': {
+        if (!int(m.id, 1, 1e6) || !S.players[m.id]) return;
+        var inn = cleanName(m.name), ic = cleanColor(m.color); if (!inn || !ic) return;
+        S.players[m.id].name = inn; S.players[m.id].color = ic;
+        refreshUi(); return;
+      }
+      case 'leave': {
+        if (!int(m.id, 1, 1e6) || !S.players[m.id] || m.id === S.myId) return;
+        M.notify('Multiplayer', S.players[m.id].name + ' left', 'off');
+        delete S.players[m.id];
+        refreshUi(); return;
+      }
+      case 'st': {
+        if (!int(m.id, 1, 1e6) || m.id === S.myId || !S.players[m.id]) return;
+        var st = cleanState(m); if (!st) return;
+        applyState(S.players[m.id], st, now);
+        return;
+      }
+      case 'chat': {
+        if (!int(m.id, 1, 1e6) || !S.players[m.id] || !str(m.text, 400)) return;
+        var text = cleanText(m.text, 80); if (!text) return;
+        showChat(S.players[m.id], text);
+        return;
+      }
+      case 'hit': {
+        if (!num(m.fx, 1e6) || !num(m.fy, 1e6)) return;
+        if (M.getSetting(MOD, 'allowHits') === false || frozen) return;
+        var b = O().platform(); if (!b) return;
+        b.dx = clamp(b.dx + clamp(m.fx, -VCAP, VCAP), -VCAP, VCAP);
+        b.dy = clamp(b.dy + clamp(m.fy, -VCAP, VCAP), -VCAP, VCAP);
+        S.hits = (S.hits || 0) + 1;
+        return;
+      }
+      case 'race': return startRace(m);
+      case 'cd': {
+        if (!race || m.rid !== race.rid || !int(m.n, 0, 3)) return;
+        if (m.n > 0) { race.phase = 'count'; race.n = m.n; frozen = true; freezeTick(); countText = String(m.n); countUntil = now + 1200; }
+        else { race.phase = 'go'; race.t0 = now; frozen = false; unfreeze(); countText = 'GO!'; countUntil = now + 900; }
+        renderHud(); return;
+      }
+      case 'fin': {
+        if (!race || m.rid !== race.rid || !int(m.id, 1, 1e6) || !S.players[m.id] || !num(m.time, 1e5) || race.done[m.id] !== undefined) return;
+        race.done[m.id] = m.time;
+        var who = S.players[m.id], rank = Object.keys(race.done).length;
+        M.notify('Race', (who ? who.name : 'Someone') + ' finished ' + ordinal(rank) + ' · ' + m.time.toFixed(2) + 's', m.id === S.myId ? 'on' : 'info');
+        renderHud(); refreshUi(); return;
+      }
+      case 'bye': return end('Host left', 'off');
+      case 'full': return end('That room is full (' + MAX_PLAYERS + ' players)', 'error');
+    }
+  }
+
+  function ordinal(n) { return n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'); }
+
+  // ---------------------------------------------------------------------------
+  // Creating / joining / leaving
+  // ---------------------------------------------------------------------------
+  function create(tries) {
+    if (S) return;
+    tries = tries || 0;
+    setStatus('connecting', 'Loading PeerJS…');
+    loadPeerJS().then(function (Peer) {
+      if (S) return;
+      var code = newCode(), p = prof();
+      S = { role: 'host', code: code, myId: 1, nextId: 2, conns: {}, players: {}, limits: {}, peer: null };
+      addPlayer(1, cleanName(p.name), p.color).me = true;
+      S.players[1].host = true;
+      setStatus('connecting', 'Creating room…');
+      var peer = S.peer = new Peer(PREFIX + code, { debug: 0 });
+      var mySession = S;
+      peer.on('open', function () {
+        if (S !== mySession) return;
+        startSession();
+        M.notify('Multiplayer', 'Room ' + code + ' is open', 'on');
+      });
+      peer.on('connection', function (conn) { if (S === mySession) hostAccept(conn); });
+      peer.on('disconnected', function () { if (S === mySession && !peer.destroyed) { try { peer.reconnect(); } catch (e) { /* ignore */ } } });
+      peer.on('error', function (err) {
+        if (S !== mySession) return;
+        var type = err && err.type;
+        if (type === 'unavailable-id' && tries < 3) { teardown(); create(tries + 1); return; }
+        if (status === 'connected' && (type === 'peer-unavailable' || type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed')) return; // joins can still work
+        end('Could not create a room: ' + errText(err), 'error');
+      });
+    }, function (e) { setStatus('idle', e.message); M.notify('Multiplayer', e.message, 'error'); });
+  }
+
+  function hostAccept(conn) {
+    var id = null;
+    // Connections that don't say hello within 5 s are closed.
+    var helloTimer = setTimeout(function () { if (id === null) { try { conn.close(); } catch (e) { /* ignore */ } } }, 5000);
+    conn.on('data', function (m) {
+      if (!S) return;
+      if (id === null) {
+        clearTimeout(helloTimer);
+        // First message must be a valid hello.
+        if (!isObj(m) || m.t !== 'hello') { conn.close(); return; }
+        var n = cleanName(m.name), c = cleanColor(m.color);
+        if (!n || !c) { conn.close(); return; }
+        if (Object.keys(S.players).length >= MAX_PLAYERS) { sendTo(conn, { t: 'full' }); setTimeout(function () { conn.close(); }, 300); return; }
+        id = S.nextId++;
+        S.conns[id] = conn;
+        var list = Object.keys(S.players).map(function (k) { var q = S.players[k]; return { id: q.id, name: q.name, color: q.color }; });
+        sendTo(conn, { t: 'welcome', id: id, players: list });
+        toAll({ t: 'join', id: id, name: n, color: c });
+        addPlayer(id, n, c);
+        sendState(true);
+        // Players who are already here re-send their state so the new one sees them at once.
+        Object.keys(S.players).forEach(function (k) {
+          var q = S.players[k], qid = Number(k);
+          if (qid === id || qid === S.myId || q.w === undefined) return;
+          var st = { t: 'st', id: qid, w: q.w };
+          if (q.x !== undefined) { st.x = q.x; st.y = q.y; st.f = q.f; st.m = q.m; st.a = q.a; }
+          sendTo(conn, st);
+        });
+        return;
+      }
+      onFromPlayer(id, m);
+    });
+    var gone = function () {
+      if (!S || id === null || !S.conns[id]) return;
+      delete S.conns[id]; delete S.limits[id];
+      toAll({ t: 'leave', id: id });
+    };
+    conn.on('close', gone);
+    conn.on('error', gone);
+  }
+
+  function join(codeIn) {
+    if (S) return;
+    var code = normCode(codeIn);
+    if (!code) { setStatus('idle', 'Room codes are 6 letters/numbers'); M.notify('Multiplayer', 'Room codes are 6 letters/numbers', 'error'); return; }
+    setStatus('connecting', 'Loading PeerJS…');
+    loadPeerJS().then(function (Peer) {
+      if (S) return;
+      S = { role: 'join', code: code, myId: 0, players: {}, limits: {}, peer: null, conn: null };
+      var mySession = S;
+      setStatus('connecting', 'Joining ' + code + '…');
+      var peer = S.peer = new Peer({ debug: 0 });
+      S.joinTimer = setTimeout(function () { if (S === mySession && status !== 'connected') end('Room ' + code + ' not found (no answer in 15 s)', 'error'); }, 15000);
+      peer.on('open', function () {
+        if (S !== mySession) return;
+        var conn = S.conn = peer.connect(PREFIX + code, { serialization: 'json', reliable: true });
+        conn.on('open', function () { var p = prof(); sendTo(conn, { t: 'hello', v: 1, name: cleanName(p.name), color: p.color }); });
+        conn.on('data', function (m) { if (S === mySession && bucket(S.limits, 'host', 200, 400)) onFromHost(m); });
+        conn.on('close', function () { if (S === mySession) end(status === 'connected' ? 'Host left' : 'Could not join room ' + code, 'off'); });
+        conn.on('error', function () { if (S === mySession) end(status === 'connected' ? 'Host left' : 'Could not join room ' + code, 'off'); });
+      });
+      peer.on('disconnected', function () { /* the data connection keeps working without the signalling server */ });
+      peer.on('error', function (err) {
+        if (S !== mySession) return;
+        if (err && err.type === 'peer-unavailable') return end('Room ' + code + ' not found', 'error');
+        if (status === 'connected' && err && /^(network|server-error|socket-error|socket-closed)$/.test(err.type)) return;
+        end('Connection failed: ' + errText(err), 'error');
+      });
+    }, function (e) { setStatus('idle', e.message); M.notify('Multiplayer', e.message, 'error'); });
+  }
+
+  function errText(err) { return cleanText(err && (err.message || err.type) || 'unknown error', 120); }
+
+  function leave() {
+    if (!S) return;
+    if (isHost()) toOthers({ t: 'bye' }, -1);
+    teardown(); // the peer is destroyed a moment later, so the goodbye still goes out
+    setStatus('idle', '');
+    M.notify('Multiplayer', 'Left the room', 'off');
+  }
+  /** Something ended the session (host left, error). */
+  function end(text, kind) {
+    if (!S) return;
+    teardown();
+    setStatus('idle', text);
+    M.notify('Multiplayer', text, kind || 'off');
+  }
+  /** Stop everything that runs while connected. Safe to call twice. */
+  function teardown() {
+    var s = S;
+    S = null; race = null; countText = '';
+    if (s) {
+      clearTimeout(s.joinTimer);
+      (s.raceTimers || []).forEach(clearTimeout);
+      var peer = s.peer;
+      setTimeout(function () { try { if (peer && !peer.destroyed) peer.destroy(); } catch (e) { /* ignore */ } }, 250);
+    }
+    stopSession();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Running while connected: state timer, drawing, hits, finish detection
+  // ---------------------------------------------------------------------------
+  function startSession() {
+    status = 'connected'; statusText = '';
+    if (!netTimer) netTimer = setInterval(netTick, Math.round(1000 / HZ));
+    if (!offDraw) offDraw = O().onDraw(draw, 6);
+    if (!offTick) offTick = O().onBeforeTick(freezeTick);
+    if (!offBlast) offBlast = M.on('item:blast', onBlast);
+    if (!offLevel) offLevel = M.on('levelComplete', onLevelComplete);
+    ensureHud();
+    sendState(true);
+    refreshUi();
+  }
+  function stopSession() {
+    if (netTimer) { clearInterval(netTimer); netTimer = 0; }
+    if (offDraw) { offDraw(); offDraw = null; }
+    if (offTick) { offTick(); offTick = null; }
+    if (offBlast) { offBlast(); offBlast = null; }
+    if (offLevel) { offLevel(); offLevel = null; }
+    if (frozen) { frozen = false; unfreeze(); }
+    if (hudEl && hudEl.parentNode) hudEl.parentNode.removeChild(hudEl);
+    if (chatEl && chatEl.parentNode) chatEl.parentNode.removeChild(chatEl);
+    hudEl = null; chatEl = null; lastSent = { t: 0, key: '' };
+    closeChatInput();
+  }
+
+  var hudAt = 0;
+  function netTick() {
+    if (!connected()) return;
+    freezeTick(); // also here, in case the game's tick hook isn't in place yet
+    sendState(false);
+    checkMapFinish();
+    var now = performance.now();
+    // Drop joiners the host hasn't heard from in 20 s (their tab died without closing).
+    if (isHost()) Object.keys(S.conns).forEach(function (k) {
+      var q = S.players[k];
+      if (q && now - q.seen > 20000) { try { S.conns[k].close(); } catch (e) { /* ignore */ } delete S.conns[k]; toAll({ t: 'leave', id: Number(k) }); }
+    });
+    // Host lost the signalling server (e.g. the tab slept): keep trying so new players can still join.
+    if (isHost() && S.peer && S.peer.disconnected && !S.peer.destroyed && now - (S.reconnectAt || 0) > 5000) {
+      S.reconnectAt = now;
+      try { S.peer.reconnect(); } catch (e) { /* try again later */ }
+    }
+    if (now - hudAt > 250) { hudAt = now; renderHud(); }
+  }
+
+  function freezeTick() {
+    if (!frozen) return;
+    var b = O().platform(); if (!b) return;
+    b.enabled = false; b.dx = 0; b.dy = 0;
+  }
+  function unfreeze() { var b = O().platform(); if (b) b.enabled = true; }
+
+  function onBlast(e) {
+    if (!connected() || !isObj(e)) return;
+    if (!num(e.x) || !num(e.y) || !num(e.r) || e.r <= 0 || !num(e.fx) || !num(e.fy)) return;
+    var pl = place(); if (!pl.ok) return;
+    up({ t: 'blast', w: pl.where, x: Math.round(e.x - pl.ox), y: Math.round(e.y - pl.oy), r: e.r, fx: e.fx, fy: e.fy });
+  }
+
+  function finish() {
+    if (!race || race.phase !== 'go' || race.finished) return;
+    race.finished = true;
+    up({ t: 'fin', rid: race.rid, time: (performance.now() - race.t0) / 1000 });
+  }
+  function onLevelComplete(name) {
+    if (race && race.kind === 'level' && name === 'Level ' + race.level) finish();
+  }
+  function checkMapFinish() {
+    if (!race || race.kind !== 'map' || race.phase !== 'go' || race.finished) return;
+    var a = M.maps.active();
+    if (a && a.won && mapKey(a) === race.where) finish();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Races
+  // ---------------------------------------------------------------------------
+  /** Host: start a race. target = { level: n } or { map: builtinId } or { code, name }. */
+  function hostRace(target) {
+    if (!isHost() || !connected()) return false;
+    var rid = (race ? race.rid : 0) + 1;
+    var msg = { t: 'race', rid: rid };
+    if (target.level !== undefined) {
+      var n = Number(target.level);
+      if (!int(n, 1, 999) || O().levels().indexOf('Level ' + n) < 0) { M.notify('Race', 'There is no level ' + target.level, 'error'); return false; }
+      msg.kind = 'level'; msg.level = n;
+    } else if (builtin(target.map)) {
+      msg.kind = 'map'; msg.map = target.map;
+    } else if (typeof target.code === 'string' && target.code) {
+      if (target.code.length > MAX_CODE) { M.notify('Race', 'That map is too big to send (' + Math.round(target.code.length / 1000) + ' KB, the limit is ' + Math.round(MAX_CODE / 1000) + ' KB). Use a smaller map.', 'error'); return false; }
+      msg.kind = 'map'; msg.code = target.code;
+    } else return false;
+    toAll(msg);
+    if (!race || race.rid !== rid) return false;
+    var s = S;
+    s.raceTimers = [3, 2, 1, 0].map(function (n, i) {
+      return setTimeout(function () { if (S === s && race && race.rid === rid) toAll({ t: 'cd', rid: rid, n: n }); }, 1500 + i * 1000);
+    });
+    return true;
+  }
+
+  function startRace(m) {
+    if (!int(m.rid, 1, 1e6)) return;
+    var r = { rid: m.rid, phase: 'load', done: {}, finished: false };
+    if (m.kind === 'level') {
+      if (!int(m.level, 1, 999)) return;
+      if (O().levels().indexOf('Level ' + m.level) < 0) { M.notify('Race', 'This version has no level ' + m.level, 'error'); return; }
+      r.kind = 'level'; r.level = m.level; r.where = 'Level ' + m.level; r.name = 'Level ' + m.level;
+      if (M.maps && M.maps.active()) M.maps.stop(false);
+      O().goToLevel(m.level);
+    } else if (m.kind === 'map') {
+      var def = null;
+      if (str(m.map, 80) && builtin(m.map)) def = builtin(m.map);
+      else if (str(m.code, MAX_CODE)) {
+        try { def = M.maps.fromCode(m.code); } catch (e) { M.notify('Race', 'Could not load the race map: ' + e.message, 'error'); return; }
+        delete def.id; delete def.ghost;
+      }
+      if (!def) return;
+      r.kind = 'map'; r.name = def.name; r.where = def.id ? 'map:' + def.id : 'map:' + String(def.name || 'map').slice(0, 70);
+      M.client && M.client.close && M.client.close();
+      M.maps.play(def);
+    } else return;
+    race = r;
+    frozen = true;
+    freezeTick();
+    countText = 'Get ready'; countUntil = performance.now() + 2500;
+    M.notify('Race', 'Race to ' + (r.kind === 'level' ? r.name : r.name) + '! Get ready…', 'info');
+    renderHud(); refreshUi();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Drawing other players (see-through runners, like the map ghost)
+  // ---------------------------------------------------------------------------
+  function viewScale(o, L, x, y) {
+    var a = o.toScreen(L, x, y), b = o.toScreen(L, x + 100, y);
+    return a && b ? (b.x - a.x) / 100 || 1 : 1;
+  }
+  /** Interpolated position, rendered ~100 ms behind the newest update. */
+  function interp(p, now) {
+    var buf = p.buf; if (!buf.length) return null;
+    var t = now - INTERP_MS;
+    if (t <= buf[0].t) return { x: buf[0].x, y: buf[0].y };
+    for (var i = buf.length - 1; i > 0; i--) {
+      var a = buf[i - 1], b = buf[i];
+      if (t >= a.t && t <= b.t) { var k = (t - a.t) / Math.max(1, b.t - a.t); return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }; }
+    }
+    var l = buf[buf.length - 1]; return { x: l.x, y: l.y };
+  }
+  function drawRunner(g, s, sc, p, now) {
+    var u = 10 * sc, f = p.f || 1;
+    var swing = p.m && !p.a ? Math.sin(now / 1000 * 14) * 9 * sc : 0;
+    g.save();
+    g.globalAlpha = 0.55; g.strokeStyle = g.fillStyle = p.color || '#ffffff';
+    g.lineWidth = 3 * sc; g.lineCap = 'round';
+    g.beginPath(); g.arc(s.x + f * 0.25 * u, s.y - 2.2 * u, 1.1 * u, 0, 6.283); g.fill();
+    g.beginPath();
+    g.moveTo(s.x, s.y - 1.1 * u); g.lineTo(s.x, s.y + 0.9 * u);                       // body
+    if (p.a) {                                                                          // tucked legs in the air
+      g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x + f * 0.9 * u, s.y + 1.5 * u); g.lineTo(s.x + f * 0.3 * u, s.y + 2.2 * u);
+      g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x - f * 0.5 * u, s.y + 1.8 * u);
+      g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x + f * 1.1 * u, s.y - 1.2 * u);       // arms up
+      g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x - f * 0.9 * u, s.y - 1.0 * u);
+    } else {
+      g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x - swing, s.y + 2.3 * u);              // legs
+      g.moveTo(s.x, s.y + 0.9 * u); g.lineTo(s.x + swing, s.y + 2.3 * u);
+      g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x + swing * 0.8, s.y + 0.6 * u);        // arms
+      g.moveTo(s.x, s.y - 0.5 * u); g.lineTo(s.x - swing * 0.8, s.y + 0.6 * u);
+    }
+    g.stroke();
+    if (M.getSetting(MOD, 'names') !== false) {
+      g.globalAlpha = 0.95;
+      g.font = '700 ' + Math.round(clamp(12 * sc, 10, 18)) + 'px "Segoe UI",system-ui,sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'bottom';
+      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)';
+      g.strokeText(p.name, s.x, s.y - 3.6 * u);
+      g.fillText(p.name, s.x, s.y - 3.6 * u);
+    }
+    g.restore();
+  }
+  function draw(g, info) {
+    if (!connected()) return;
+    var o = O(), now = performance.now();
+    if (info.player) {
+      var pl = place(), L = info.player.layer;
+      if (pl.ok) Object.keys(S.players).forEach(function (k) {
+        var p = S.players[k];
+        if (p.me || p.w !== pl.where || p.x === undefined || now - p.seen > 5000) return;
+        var q = interp(p, now); if (!q) return;
+        p.drawX = q.x; p.drawY = q.y;
+        var lx = pl.ox + q.x, ly = pl.oy + q.y, s = o.toScreen(L, lx, ly); if (!s) return;
+        drawRunner(g, s, viewScale(o, L, lx, ly), p, now);
+      });
+    }
+    // Race countdown in the middle of the screen.
+    if (countText && now < countUntil) {
+      g.save();
+      var big = countText.length <= 3;
+      g.font = '900 ' + (big ? 120 : 56) + 'px "Segoe UI",system-ui,sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.globalAlpha = clamp((countUntil - now) / 400, 0, 1);
+      g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,.55)'; g.fillStyle = countText === 'GO!' ? '#3ee08f' : '#ffffff';
+      g.strokeText(countText, info.width / 2, info.height * 0.38);
+      g.fillText(countText, info.width / 2, info.height * 0.38);
+      g.restore();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Player list HUD
+  // ---------------------------------------------------------------------------
+  function ensureHud() {
+    if (hudEl || M.getSetting(MOD, 'hud') === false) return;
+    hudEl = document.createElement('div');
+    hudEl.className = 'ovo-hud';
+    hudEl.setAttribute('data-mod', MOD);
+    var pos = M._store.hud[MOD] || { x: 80, y: 14 };
+    hudEl.style.left = pos.x + '%'; hudEl.style.top = pos.y + '%';
+    var label = document.createElement('div'); label.className = 'ovo-hud-label'; label.textContent = 'Multiplayer';
+    hudEl.appendChild(label);
+    hudEl.body = document.createElement('div');
+    hudEl.appendChild(hudEl.body);
+    M.hudLayer().appendChild(hudEl);
+  }
+  function el(tag, text, css) { var e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (css) e.style.cssText = css; return e; }
+  function renderHud() {
+    if (!hudEl || !S) return;
+    var b = hudEl.body; b.textContent = '';
+    var head = el('div', '', 'font-weight:800;margin-bottom:2px');
+    head.appendChild(el('span', 'Room ', 'opacity:.65')); head.appendChild(el('span', S.code, 'font-family:ui-monospace,Consolas,monospace;color:var(--ovo-accent2)'));
+    b.appendChild(head);
+    sortedPlayers().forEach(function (p) {
+      var row = el('div', '', 'display:flex;gap:6px;align-items:center');
+      row.appendChild(el('span', '', 'width:8px;height:8px;border-radius:50%;flex:none;background:' + (cleanColor(p.color) || '#fff')));
+      row.appendChild(el('b', p.name + (p.host ? ' ★' : '') + (p.me ? ' (you)' : '')));
+      var t = race && race.done[p.id] !== undefined ? race.done[p.id].toFixed(2) + 's' : whereLabel(p.w);
+      row.appendChild(el('span', t, 'opacity:.65;font-size:12px'));
+      b.appendChild(row);
+    });
+    if (race) b.appendChild(el('div', race.phase === 'go' ? 'Race: ' + race.name : 'Race: ' + race.name + ' · ' + (race.phase === 'count' ? race.n + '…' : 'get ready'), 'margin-top:3px;font-size:12px;color:var(--ovo-accent2)'));
+  }
+  function sortedPlayers() {
+    var list = Object.keys(S.players).map(function (k) { return S.players[k]; });
+    if (race) list.sort(function (a, b) {
+      var ta = race.done[a.id], tb = race.done[b.id];
+      if (ta !== undefined && tb !== undefined) return ta - tb;
+      if (ta !== undefined) return -1; if (tb !== undefined) return 1;
+      return a.id - b.id;
+    });
+    else list.sort(function (a, b) { return a.id - b.id; });
+    return list;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Quick chat
+  // ---------------------------------------------------------------------------
+  var lastChatAt = 0, chatInput = null;
+  function sendChat(text) {
+    if (!connected()) { M.notify('Chat', 'Join a room first', 'error'); return false; }
+    text = cleanText(text || '', 80);
+    if (!text) return false;
+    var now = performance.now();
+    if (now - lastChatAt < 1000) { M.notify('Chat', 'Slow down a little', 'error'); return false; }
+    lastChatAt = now;
+    up({ t: 'chat', text: text });
+    return true;
+  }
+  function showChat(p, text) {
+    if (!chatEl) {
+      chatEl = document.createElement('div');
+      chatEl.setAttribute('data-ovo-ui', '');
+      chatEl.style.cssText = 'position:fixed;left:16px;bottom:70px;z-index:2147483640;display:flex;flex-direction:column;gap:6px;pointer-events:none;max-width:360px;font-family:"Segoe UI",system-ui,sans-serif';
+      document.body.appendChild(chatEl);
+    }
+    var row = el('div', '', 'padding:7px 11px;border-radius:10px;background:rgba(12,14,22,.78);color:#eef1ff;font-size:13px;line-height:1.35;box-shadow:0 6px 20px rgba(0,0,0,.35);border-left:3px solid ' + (cleanColor(p.color) || '#fff') + ';transition:opacity .4s;word-wrap:break-word');
+    row.appendChild(el('b', p.name + ': ', 'color:' + (cleanColor(p.color) || '#fff')));
+    row.appendChild(el('span', text));
+    chatEl.appendChild(row);
+    while (chatEl.children.length > 6) chatEl.removeChild(chatEl.firstChild);
+    setTimeout(function () { row.style.opacity = '0'; setTimeout(function () { if (row.parentNode) row.parentNode.removeChild(row); }, 450); }, 7000);
+  }
+  function openChatInput() {
+    if (chatInput || !connected()) return;
+    chatInput = document.createElement('input');
+    chatInput.setAttribute('data-ovo-ui', '');
+    chatInput.maxLength = 80;
+    chatInput.placeholder = 'Say something (Enter to send, Esc to cancel)';
+    chatInput.style.cssText = 'position:fixed;left:16px;bottom:24px;width:340px;z-index:2147483641;padding:8px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(12,14,22,.88);color:#eef1ff;font:13px "Segoe UI",system-ui,sans-serif;outline:none';
+    var stop = function (e) { e.stopPropagation(); };
+    chatInput.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { sendChat(chatInput.value); closeChatInput(); }
+      else if (e.key === 'Escape') closeChatInput();
+    });
+    chatInput.addEventListener('keyup', stop);
+    chatInput.addEventListener('keypress', stop);
+    chatInput.addEventListener('blur', function () { setTimeout(closeChatInput, 0); });
+    document.body.appendChild(chatInput);
+    chatInput.focus();
+  }
+  function closeChatInput() {
+    var i = chatInput; chatInput = null;
+    if (i && i.parentNode) i.parentNode.removeChild(i);
+  }
+  function typingTarget(e) {
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) { var n = path[i]; if (n && n.tagName && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) return true; }
+    return false;
+  }
+  window.addEventListener('keydown', function (e) {
+    if (!connected() || chatInput || e.repeat || e.ctrlKey || e.metaKey || e.altKey || typingTarget(e)) return;
+    var key = M.getSetting(MOD, 'chatKey') || 'Enter';
+    if (e.code !== key) return;
+    if (document.querySelector('#ovo-client-host') && document.querySelector('#ovo-client-host').shadowRoot && document.querySelector('#ovo-client-host').shadowRoot.querySelector('.root.open')) return;
+    e.preventDefault(); e.stopPropagation();
+    openChatInput();
+  }, true);
+  window.addEventListener('pagehide', function () { if (S && isHost()) toOthers({ t: 'bye' }, -1); });
+
+  // ---------------------------------------------------------------------------
+  // Menu: module + Multiplayer page panel
+  // ---------------------------------------------------------------------------
+  M.register({
+    id: MOD, name: 'Multiplayer', category: CAT, kind: 'action',
+    description: 'Play with friends: make a room, share its code, see each other run, race and chat. Opens the Multiplayer page.',
+    settings: {
+      allowHits: { type: 'toggle', label: 'Allow hits', default: true, description: 'Let other players knock you around with items' },
+      names: { type: 'toggle', label: 'Name tags', default: true, description: 'Show names above other players' },
+      hud: { type: 'toggle', label: 'Player list', default: true, description: 'Show the room and player list on screen' },
+      chatKey: { type: 'key', label: 'Chat key', default: 'Enter', description: 'Opens the chat box while in a room' }
+    },
+    onRun: function () { if (M.client) { M.client.open(); M.client.go('Multiplayer'); } }
+  });
+  M.on('settingChanged', function (id, key) {
+    if (id !== MOD || !connected()) return;
+    if (key === 'hud' || key === null) {
+      if (M.getSetting(MOD, 'hud') === false) { if (hudEl && hudEl.parentNode) hudEl.parentNode.removeChild(hudEl); hudEl = null; }
+      else { ensureHud(); renderHud(); }
+    }
+  });
+
+  function copyText(text) {
+    var fallback = function () { window.prompt('Room code:', text); };
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return fallback();
+      navigator.clipboard.writeText(text).then(function () { M.notify('Multiplayer', 'Room code copied', 'info'); }, fallback);
+    } catch (e) { fallback(); }
+  }
+
+  var chatDraft = '';
+  function panel(box, ui) {
+    var h = ui.h, p = prof();
+    var nameIn = h('input', { class: 'inp', maxlength: '16', value: p.name, placeholder: 'Your name' });
+    var colIn = h('input', { type: 'color', value: p.color, style: 'width:42px;height:30px;border:0;background:none;padding:0;cursor:pointer' });
+    function saveProfile() {
+      var n = cleanName(nameIn.value) || p.name, c = cleanColor(colIn.value) || p.color;
+      p.name = n; p.color = c; M._save();
+      if (connected()) { var m = me(); if (m) { m.name = n; m.color = c; } up({ t: 'info', name: n, color: c }); }
+    }
+    nameIn.addEventListener('change', saveProfile);
+    colIn.addEventListener('change', saveProfile);
+    var sects = [];
+    sects.push(h('div', { class: 'row' }, [h('div', { class: 'lb', text: 'You' }), nameIn, colIn]));
+
+    if (!S) {
+      var codeIn = h('input', { class: 'inp', maxlength: '8', placeholder: 'Room code', style: 'text-transform:uppercase;width:120px' });
+      codeIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') join(codeIn.value); });
+      sects.push(h('div', { class: 'btns' }, [
+        h('button', { class: 'btn pri', text: 'Create room', onclick: function () { saveProfile(); create(); } }),
+        codeIn,
+        h('button', { class: 'btn', text: 'Join', onclick: function () { saveProfile(); join(codeIn.value); } })
+      ]));
+      if (statusText) sects.push(h('div', { class: 'hint', text: statusText }));
+      sects.push(h('div', { class: 'hint', text: 'Peer-to-peer through PeerJS. Only your name, colour, position and chat are sent. Your game save is never touched.' }));
+    } else if (status !== 'connected') {
+      sects.push(h('div', { class: 'hint', text: statusText || 'Connecting…' }));
+      sects.push(h('div', { class: 'btns' }, [h('button', { class: 'btn bad', text: 'Cancel', onclick: function () { leave(); } })]));
+    } else {
+      sects.push(h('div', { class: 'row' }, [
+        h('div', { class: 'lb', text: 'Room' }),
+        h('b', { text: S.code, style: 'font-family:ui-monospace,Consolas,monospace;font-size:18px;letter-spacing:.12em' }),
+        h('button', { class: 'btn', text: 'Copy', onclick: function () { copyText(S.code); } }),
+        h('button', { class: 'btn bad', text: 'Leave', onclick: function () { leave(); } })
+      ]));
+      var rows = h('div', { class: 'col' });
+      sortedPlayers().forEach(function (q) {
+        var t = race && race.done[q.id] !== undefined ? ordinal(Object.keys(race.done).sort(function (a, b) { return race.done[a] - race.done[b]; }).indexOf(String(q.id)) + 1) + ' · ' + race.done[q.id].toFixed(2) + 's' : whereLabel(q.w);
+        rows.appendChild(h('div', { class: 'listrow' }, [
+          h('span', { style: 'width:10px;height:10px;border-radius:50%;flex:none;background:' + (cleanColor(q.color) || '#fff') }),
+          h('div', { class: 'grow' }, [h('b', { text: q.name + (q.me ? ' (you)' : '') }), h('small', { text: (q.host ? 'Host · ' : '') + t })])
+        ]));
+      });
+      sects.push(rows);
+      if (isHost()) {
+        var lvlIn = h('input', { class: 'inp', type: 'number', min: '1', max: '999', value: String(O().levelNumber() || 1), style: 'width:70px' });
+        var mapSel = h('select', { class: 'inp', style: 'width:200px' });
+        Object.keys(M.maps.builtins).forEach(function (id) { mapSel.appendChild(h('option', { value: 'b:' + id, text: M.maps.builtins[id].name })); });
+        var L = M.maps.library();
+        Object.keys(L).forEach(function (id) { mapSel.appendChild(h('option', { value: 'u:' + id, text: L[id].name + ' (my map)' })); });
+        sects.push(h('h4', { text: 'Race' }));
+        sects.push(h('div', { class: 'btns' }, [
+          h('span', { class: 'hint', text: 'Level' }), lvlIn,
+          h('button', { class: 'btn pri', text: 'Race level', onclick: function () { M.client.close(); hostRace({ level: Number(lvlIn.value) }); } })
+        ]));
+        sects.push(h('div', { class: 'btns' }, [
+          mapSel,
+          h('button', { class: 'btn pri', text: 'Race map', onclick: function () {
+            var v = mapSel.value || '';
+            if (v.indexOf('b:') === 0) { M.client.close(); hostRace({ map: v.slice(2) }); return; }
+            var d = M.maps.library()[v.slice(2)]; if (!d) return;
+            M.client.close(); hostRace({ code: M.maps.toCode(d) });
+          } })
+        ]));
+        sects.push(h('div', { class: 'hint', text: 'Everyone is sent there, frozen for a 3-2-1 countdown, then it\'s GO. Finish times show up in the player list.' }));
+      } else if (race) {
+        sects.push(h('div', { class: 'hint', text: 'Race: ' + race.name + (race.phase === 'go' ? '' : ' (starting…)') }));
+      }
+      sects.push(h('h4', { text: 'Chat' }));
+      var chatIn = h('input', { class: 'inp', maxlength: '80', value: chatDraft, placeholder: 'Message (or press ' + ui.keyName(M.getSetting(MOD, 'chatKey') || 'Enter') + ' in game)', style: 'flex:1;width:auto' });
+      chatIn.addEventListener('input', function () { chatDraft = chatIn.value; });
+      var doSend = function () { if (sendChat(chatIn.value)) { chatIn.value = ''; chatDraft = ''; } };
+      chatIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') doSend(); });
+      sects.push(h('div', { class: 'row' }, [chatIn, h('button', { class: 'btn', text: 'Send', onclick: doSend })]));
+    }
+    box.appendChild(h('div', { class: 'sect' }, [h('h4', { text: 'Multiplayer' })].concat(sects)));
+  }
+  if (M.client && M.client.addExtra) M.client.addExtra(CAT, panel);
+
+  // ---------------------------------------------------------------------------
+  // Public API
+  // ---------------------------------------------------------------------------
+  M.mp = {
+    connected: connected,
+    isHost: isHost,
+    room: function () { return S ? S.code : null; },
+    status: function () { return { status: status, text: statusText }; },
+    players: function () {
+      if (!S) return [];
+      return sortedPlayers().map(function (p) {
+        return { id: p.id, name: p.name, color: p.color, where: p.w, x: p.x, y: p.y, facing: p.f, moving: !!p.m, air: !!p.a, me: !!p.me, host: !!p.host, drawX: p.drawX, drawY: p.drawY, seen: p.seen };
+      });
+    },
+    /** send('chat', text) | send('blast', {x, y, r, fx, fy}) | send('state'). Other types are refused. */
+    send: function (type, data) {
+      if (!connected()) return false;
+      if (type === 'chat') return sendChat(data);
+      if (type === 'blast') { onBlast(data); return true; }
+      if (type === 'state') { sendState(true); return true; }
+      return false;
+    },
+    create: create, join: join, leave: leave,
+    race: function (target) { return hostRace(target || {}); },
+    raceState: function () { return race ? { rid: race.rid, kind: race.kind, name: race.name, where: race.where, phase: race.phase, done: JSON.parse(JSON.stringify(race.done)), frozen: frozen } : null; },
+    _debug: function () { return { signalling: !!(S && S.peer && S.peer.open && !S.peer.disconnected), timer: !!netTimer, drawing: !!offDraw, tickHook: !!offTick, blastHook: !!offBlast, levelHook: !!offLevel, hud: !!hudEl, chat: !!chatEl, frozen: frozen, session: !!S, hits: S ? S.hits || 0 : 0 }; }
+  };
 })();
 
 })();

@@ -1,6 +1,6 @@
 # OvO Mod Loader + OvO Client
 
-A full mod client for OvO with **179 modules**, **4 Only Up–style climbing maps**, a **map editor**, a **skin painter**, a polished in-game GUI, keybinds for everything, and a launcher for the versions you have.
+A full mod client for OvO with **184 modules**, **multiplayer**, **40 items** (guns, explosives, jetpacks…), a **new home screen**, **4 Only Up–style climbing maps**, a **map editor** with every game part, **ghost runs**, a **skin painter**, a polished in-game GUI, keybinds for everything, and a launcher for the versions you have.
 
 Press <kbd>`</kbd> in game to open the **OvO Client** menu.
 
@@ -11,7 +11,9 @@ Press <kbd>`</kbd> in game to open the **OvO Client** menu.
 - **Map editor**: build your own maps inside OvO, test them, and save them.
 - **Share codes**: every custom skin and map turns into a short code (`OVOSKIN-…` / `OVOMAP-…`). Paste a friend's code to import it.
 - **Profiles**: save whole setups and switch between them.
-- **179 modules** in 12 categories (full list below), including a whole **Glitch Lab** for finding and testing glitches.
+- **Multiplayer**: room codes, see friends live, races with a countdown, chat, item hits.
+- **40 items** on a hotbar: mouse wheel or Z/X to switch, click or E to use.
+- **184 modules** in 14 categories (full list below), including a whole **Glitch Lab** for finding and testing glitches.
 - **4 Only Up maps**: climbing towers built right inside OvO, with a height meter, checkpoints, gems and best times.
 - **Hides the host site's own mod menu**, so you only see this one (you can turn that off in Client Settings).
 - **Saved settings and configs**: everything is remembered. You can also export or import your whole setup as text.

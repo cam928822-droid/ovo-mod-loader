@@ -1,6 +1,6 @@
 # How to use OvO Client
 
-OvO Client is a mod menu for OvO with **179 modules**, **4 Only Up maps**, a **map editor** and a **skin painter**. It runs on top of the OvO page you already play on.
+OvO Client is a mod menu for OvO with **184 modules**, **multiplayer**, **40 items**, a **new home screen**, **4 Only Up maps**, a **map editor** with every game part and a **skin painter**. It runs on top of the OvO page you already play on.
 
 **The code:** everything is bundled into one file: [`custom-mod/ovo-client.js`](custom-mod/ovo-client.js) (for OvO Mod Hub's custom mods tab) or [`userscript/ovo-mod-loader.user.js`](userscript/ovo-mod-loader.user.js) (for Tampermonkey). The separate source files are in [`src/`](src) (the menu and engine) and [`mods/`](mods) (all the modules).
 
@@ -124,6 +124,20 @@ Open the **Skins** category.
 - **Save & wear** puts it on. **Copy code** gives you an `OVOSKIN-…` code to share. Paste a friend's code into the import box to get their skin.
 
 ---
+
+
+## Multiplayer
+1. Open **Multiplayer**, from the home screen or the OvO Client menu.
+2. Type your name and pick a colour.
+3. Press **Create room** and send your friend the 6-letter code. They type it into **Join**.
+4. You'll see each other running live. To race, the host picks a level or map and presses **Race**.
+5. Press **Enter** to chat. Turn off **Allow hits** if you don't want to be knocked around by items.
+
+## Items
+1. Turn on **Items**.
+2. Open the **Items** page and click items to put them in your 6 hotbar slots.
+3. **Mouse wheel** or **Z / X** switches slots. **Click** or **E** uses the item, and the mouse aims.
+4. Anything you break comes back when you restart the level.
 
 ## Troubleshooting
 

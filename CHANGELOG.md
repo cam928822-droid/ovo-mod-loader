@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.4.0
+- **New OvO home screen** in the OvO Client style. The buttons are Play / Continue, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods and Settings. You can turn it off with the *Home Screen* module.
+- **Multiplayer** works on every version:
+  - Create a room and share the 6-letter code. Friends join with it.
+  - Everyone sees each other running live with name tags.
+  - Race mode: the host picks a level or map, there's a 3-2-1 countdown, then a finish leaderboard.
+  - Chat with Enter.
+  - Item hits knock friends back. Turn off *Allow hits* to ignore them.
+- **40 items** with a 6-slot hotbar:
+  - Controls: mouse wheel or Z / X switch slots, left click or E uses the item, and the mouse aims.
+  - Guns: pistol, shotgun, rocket launcher (rocket jumps), sniper, minigun, laser, freeze ray, gravity gun, portal gun, grapple gun, flamethrower, lightning, black hole, crossbow, paint, bubble, snowball and boomerang.
+  - Explosives: grenade, sticky bomb, dynamite, mine and nuke.
+  - Movement: jetpack, glider, spring shoes, teleport pearl, balloon, umbrella and human cannon.
+  - Builders: block placer, bridge, trampoline and eraser.
+  - Melee and fun: sword, hammer, lightsaber, rubber chicken, banana peel and confetti cannon.
+  - Broken blocks come back when you restart.
+- **Map editor upgrade:**
+  - Every gameplay part, with the game's real images: 4 solid kinds, jump-through, breakable, spike, laser spike, rocket launcher, jump boost, portals (placed in linked pairs), gravity zones, moving blocks, signs, pop-up messages, coins and the real finish flag.
+  - Moving blocks follow a path you click out. You can set speed, loop or back-and-forth, and a pause at each point.
+  - A settings box for the selected part.
+  - Shape tools: stairs, box room, ring, spike row and jump-through stairs.
+  - Undo now survives ▶ Test.
+- **Ghost runs:**
+  - Your best finish replays as a see-through runner.
+  - F8 records any run.
+  - Ghosts are included in `OVOMAP-` share codes.
+- **Cleaner menu:**
+  - A Home page with favorites, recent and a quick-start row.
+  - Grouped categories.
+  - Search that also matches settings. Enter turns on the top result.
+  - Simpler cards.
+  - A slide-in settings panel with ↺ reset buttons.
+- Fixed: fullscreen showed the game as a small box.
+- Fixed: level changes broke ("rt is not defined") when the Mod Hub's loader started after OvO Client.
+- Fixed: favorites weren't being saved.
+
 ## 0.3.0
 - **Skins page**: wear any OvO skin (even locked ones, only inside OvO Client), with previews.
 - **Skin maker with painting**: paint over any body part pixel by pixel (brush, eraser, fill, color picker, mirror, undo), mix parts from different skins, add hats, face accessories, a cape and a glowing outline.
