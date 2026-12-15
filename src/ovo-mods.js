@@ -647,6 +647,7 @@
   global.OvOMods = {
     version: LOADER_VERSION,
     ui: ui,
+    assetBase: global.__OVO_ASSET_BASE__ || 'https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/assets/',
     register: register,
     enable: enable,
     disable: disable,

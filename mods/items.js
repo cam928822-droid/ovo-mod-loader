@@ -108,6 +108,40 @@
   }
   A.aimInfo = aimInfo;
 
+  // ---------------------------------------------------------------------------
+  // Art: PNG icons and sprites from M.assetBase (lazy + cached). Missing/failed images fall back to the emoji / drawn shapes.
+  // ---------------------------------------------------------------------------
+  var imgCache = {};
+  /** Returns an <img> element (loading or loaded) for assets/<path>, or null once it failed. Cached. */
+  function art(path) {
+    var c = imgCache[path];
+    if (!c) {
+      var im = new Image();
+      c = imgCache[path] = { img: im, ok: false, failed: false };
+      im.onload = function () { c.ok = true; };
+      im.onerror = function () { c.failed = true; };
+      im.src = (M.assetBase || '') + path;
+    }
+    return c;
+  }
+  /** Sprite ready to draw on a canvas, or null (not loaded yet / failed) so callers fall back. */
+  function sprite(path) { var c = art(path); return c.ok ? c.img : null; }
+  items.artUrl = function (id, small) { return (M.assetBase || '') + 'items/' + id + (small ? '-s' : '') + '.png'; };
+  /** DOM icon: <img> with the emoji shown instead if the image fails to load. */
+  function iconEl(def, px) {
+    var wrap = document.createElement('span');
+    wrap.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;line-height:1;pointer-events:none;width:' + px + 'px;height:' + px + 'px;font-size:' + Math.round(px * 0.7) + 'px';
+    if (!def) return wrap;
+    var im = document.createElement('img');
+    im.loading = 'lazy'; im.decoding = 'async'; im.draggable = false; im.alt = '';
+    im.style.cssText = 'width:100%;height:100%;object-fit:contain;pointer-events:none';
+    im.onerror = function () { wrap.textContent = def.icon; };
+    im.src = items.artUrl(def.id);
+    wrap.appendChild(im);
+    return wrap;
+  }
+  items.iconEl = iconEl;
+
   /** Add to the player's velocity (capped). Lifts Platform's max speed so the push isn't clamped. */
   A.push = function (fx, fy) {
     var b = A.plat(); if (!b) return;
@@ -341,12 +375,20 @@
   }
 
   function drawEnts(g, info) {
-    if (!ents.length && !(selDef && selDef.draw)) return;
+    var held = selDef && sprite('items/' + selDef.id + '-s.png');
+    if (!ents.length && !(selDef && selDef.draw) && !held) return;
     var p = O().player(); if (!p || !p.layer) return;
     var a = O().toScreen(p.layer, 0, 0), b = O().toScreen(p.layer, 100, 0);
     if (!a || !b) return;
     var c = { sc: (b.x - a.x) / 100, info: info, toS: function (x, y) { return O().toScreen(p.layer, x, y); } };
     if (!(c.sc > 0)) return;
+    if (held && on) {
+      var ai = aimInfo();
+      if (ai) {
+        var hs = c.toS(ai.ox + ai.ux * 22, ai.oy + ai.uy * 22), hz = 34 * c.sc;
+        if (hs) { g.save(); g.translate(hs.x, hs.y); if (Math.abs(ai.ang) > 1.5708) { g.scale(1, -1); } g.rotate(Math.abs(ai.ang) > 1.5708 ? -ai.ang : ai.ang); g.drawImage(held, -hz / 2, -hz / 2, hz, hz); g.restore(); }
+      }
+    }
     ents.forEach(function (e) {
       if (e.dead) return;
       g.save();
@@ -358,7 +400,9 @@
               var t = c.toS(e.x - e.vx * 0.03, e.y - e.vy * 0.03);
               if (t) { g.strokeStyle = e.color || '#fff'; g.globalAlpha = 0.5; g.lineWidth = Math.max(1, e.r * 1.3 * c.sc); g.lineCap = 'round'; g.beginPath(); g.moveTo(t.x, t.y); g.lineTo(s.x, s.y); g.stroke(); g.globalAlpha = 1; }
             }
-            if (e.emoji) { g.font = Math.max(8, e.r * 3 * c.sc) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e.emoji, s.x, s.y); }
+            var spr = e.sprite && sprite('items/proj-' + e.sprite + '.png');
+            if (spr) { var pz = Math.max(10, e.r * 3.2 * c.sc); g.translate(s.x, s.y); if (e.spin) g.rotate(e.age * e.spin); else if (e.sprite !== 'chicken' && e.sprite !== 'grenade') g.rotate(Math.atan2(e.vy, e.vx)); g.drawImage(spr, -pz / 2, -pz / 2, pz, pz); }
+            else if (e.emoji) { g.font = Math.max(8, e.r * 3 * c.sc) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e.emoji, s.x, s.y); }
             else { g.fillStyle = e.color || '#fff'; g.beginPath(); g.arc(s.x, s.y, Math.max(1.5, e.r * c.sc), 0, 6.283); g.fill(); }
           }
         }
@@ -483,7 +527,7 @@
       (function (i) {
         var s = el('div', 'position:relative;width:50px;height:50px;border-radius:3px;background:#fff;border:3px solid #000;display:flex;align-items:center;justify-content:center;font-size:26px;pointer-events:auto;cursor:pointer;overflow:hidden');
         s.setAttribute('data-ovo-ui', '');
-        var icon = el('span', 'line-height:1;pointer-events:none');
+        var icon = el('span', 'line-height:1;pointer-events:none;display:inline-flex');
         var num = el('span', 'position:absolute;left:4px;top:1px;font-size:10px;font-weight:900;color:#000;pointer-events:none', String(i + 1));
         var cdv = el('div', 'position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.35);pointer-events:none');
         var meter = el('div', 'position:absolute;left:4px;right:4px;bottom:3px;height:5px;border-radius:0;border:1px solid #fff;background:#000;display:none;pointer-events:none');
@@ -506,7 +550,7 @@
       barDirty = false;
       barSlots.forEach(function (s, i) {
         var def = items.defs[d.slots[i]];
-        s.icon.textContent = def ? def.icon : '';
+        s.icon.textContent = ''; if (def) s.icon.appendChild(iconEl(def, 38));
         s.root.title = def ? def.name + ' - ' + def.desc : 'Empty slot';
         var sel = i === d.sel;
         s.root.style.borderWidth = sel ? '6px' : '3px';
@@ -514,7 +558,7 @@
         s.root.style.transform = sel ? 'translateY(-4px)' : 'none';
       });
       var sd = items.defs[d.slots[d.sel]];
-      barName.textContent = sd ? sd.icon + ' ' + sd.name : 'Empty';
+      barName.textContent = sd ? sd.name : 'Empty';
       barName.style.opacity = '1'; barName._t = time;
     }
     if (barName._t !== undefined && time - barName._t > 2) barName.style.opacity = '0';
@@ -582,7 +626,9 @@
     for (var i = 0; i < SLOTS; i++) {
       (function (i) {
         var def = items.defs[d.slots[i]];
-        slotRow.appendChild(h('button', { class: 'btn' + (i === pageSlot ? ' pri' : ''), text: (i + 1) + (def ? '  ' + def.icon : '  -'), title: def ? def.name : 'Empty', onclick: function () { pageSlot = i; ui.render(); } }));
+        var sb = h('button', { class: 'btn' + (i === pageSlot ? ' pri' : ''), style: 'display:inline-flex;align-items:center;gap:6px', title: def ? def.name : 'Empty', onclick: function () { pageSlot = i; ui.render(); } });
+        sb.appendChild(document.createTextNode(String(i + 1))); if (def) sb.appendChild(iconEl(def, 28)); else sb.appendChild(document.createTextNode('-'));
+        slotRow.appendChild(sb);
       })(i);
     }
     var wrap = h('div', { class: 'sect' }, [
@@ -604,7 +650,7 @@
             dd.slots[pageSlot] = def.id; M._save(); barDirty = true; ui.render();
           }
         }, [
-          h('span', { style: 'font-size:24px;width:30px;text-align:center', text: def.icon }),
+          iconEl(def, 36),
           h('div', { class: 'grow' }, [h('b', { text: def.name + (def.auto ? ' (hold)' : '') }), h('small', { text: def.desc })])
         ]));
       });
