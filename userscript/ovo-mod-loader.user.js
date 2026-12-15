@@ -4330,7 +4330,7 @@
       g.putImageData(img, 0, 0);
     }
     function cell(e) { var b = view.getBoundingClientRect(); return [Math.floor((e.clientX - b.left) / b.width * r[0]), Math.floor((e.clientY - b.top) / b.height * r[1])]; }
-    var down = false;
+    var down = false, lastCell = null;
     function act(e, first) {
       var c = cell(e);
       if (ed.tool === 'picker') {
@@ -4338,14 +4338,20 @@
         if (px[3]) { ed.color = '#' + [px[0], px[1], px[2]].map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join(''); ed.tool = 'brush'; ui.render(); }
         return;
       }
-      if (first) pushUndo();
-      if (ed.tool === 'fill') { if (first) fill(c[0], c[1]); } else plot(c[0], c[1]);
+      if (first) { pushUndo(); lastCell = null; }
+      if (ed.tool === 'fill') { if (first) fill(c[0], c[1]); }
+      else {
+        // draw a connected line from the last point, so fast strokes have no gaps
+        var a = lastCell || c, steps = Math.max(Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1]), 1);
+        for (var k = 0; k <= steps; k++) plot(Math.round(a[0] + (c[0] - a[0]) * k / steps), Math.round(a[1] + (c[1] - a[1]) * k / steps));
+        lastCell = c;
+      }
       editing.painted[part] = true;
       redraw(); livePreview();
     }
     view.addEventListener('pointerdown', function (e) { down = true; view.setPointerCapture(e.pointerId); act(e, true); });
     view.addEventListener('pointermove', function (e) { if (down) act(e, false); });
-    view.addEventListener('pointerup', function () { down = false; });
+    view.addEventListener('pointerup', function () { down = false; lastCell = null; });
 
     var partBtns = h('div', { class: 'seg' });
     PARTS.forEach(function (p) {

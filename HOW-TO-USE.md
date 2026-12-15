@@ -1,6 +1,6 @@
 # How to use OvO Client
 
-OvO Client is a mod menu for OvO with **172 modules** and **4 Only Up maps**. It runs on top of the OvO page you already play on.
+OvO Client is a mod menu for OvO with **179 modules**, **4 Only Up maps**, a **map editor** and a **skin painter**. It runs on top of the OvO page you already play on.
 
 **The code:** everything is bundled into one file: [`custom-mod/ovo-client.js`](custom-mod/ovo-client.js) (for OvO Mod Hub's custom mods tab) or [`userscript/ovo-mod-loader.user.js`](userscript/ovo-mod-loader.user.js) (for Tampermonkey). The separate source files are in [`src/`](src) (the menu and engine) and [`mods/`](mods) (all the modules).
 
@@ -16,7 +16,7 @@ OvO Client is a mod menu for OvO with **172 modules** and **4 Only Up maps**. It
 4. Fill it in:
    - **Mod Name:** `OvO Client`
    - **Mod Code:** paste the **whole** file (open the downloaded file in Notepad, Ctrl+A, Ctrl+C, then paste)
-   - **Mod Description:** anything, like `172 modules + Only Up maps`
+   - **Mod Description:** anything, like `OvO Client`
 5. Click **Save Mod**, then turn the new **OvO Client** card **on**.
 6. **Reload** the page. Press **`** (the key under Esc) to open OvO Client.
 
@@ -49,9 +49,10 @@ javascript:void(fetch('https://raw.githubusercontent.com/cam928822-droid/ovo-mod
 
 Press **`** (the key under **Esc**) or click the **Client** button in the bottom-right corner.
 
-- Pick a category on the left (Movement, Player, World, Render, HUD, Glitch, Fun, Effects, Challenges, Maps, Misc).
+- Pick a category on the left (Movement, Player, World, Render, HUD, Skins, Glitch, Fun, Effects, Challenges, Maps, Misc).
 - Click a switch to turn a module on. Click the card itself to see its settings.
-- **Keybinds:** open a module and click its key box, then press any key. Choose **Toggle** or **Hold**.
+- **Favorites:** click the ☆ on any module to add it to **Favorites**. **Recent** shows what you used last.
+- **Keybinds:** open **Keybinds** (under Client) to set every key on one page, or open a module and click its key box. Press any key, then choose **Toggle** or **Hold**. Red means two modules share a key; yellow means the game also uses it. Backspace clears a key.
 - **Search:** type in the search box (or press Ctrl+F while the menu is open).
 - **Client Settings:** colors, menu size, notifications, HUD size, and export/import of your whole setup.
 - **Edit HUD layout:** drag on-screen info boxes (timer, keystrokes, FPS…) wherever you want.
@@ -99,6 +100,28 @@ All of these can be changed in the menu.
 4. Press **Run** on **Leave Map** to go back to the normal level.
 
 Every map was tested with a bot using OvO's real jump physics, so every jump is possible.
+
+### Make your own maps
+
+1. Press **Run** on **Map Editor**, or **+ New map** at the top of the Maps page.
+2. Drag to draw platforms. Use the toolbar (or keys `1`–`9`) for thin platforms, spikes (click on a platform), checkpoints, gems, the start point and the 🏆 goal. The eraser removes things.
+3. Right-drag or WASD/arrows to move around, the mouse wheel to zoom, `Ctrl+Z` to undo.
+4. **▶ Test** plays the map. Press `Esc` to go back to editing.
+5. **💾 Save** keeps it under **My maps**. **📋 Code** copies an `OVOMAP-…` code.
+6. To play a friend's map, paste their code into **Import & play** on the Maps page.
+
+---
+
+## 6. Skins and painting
+
+Open the **Skins** category.
+
+- Click a skin in the gallery to wear it.
+- **+ New custom skin (paint)** opens the skin maker:
+  - **Paint:** choose a body part, then paint over it (brush, eraser, fill, color picker, 1–3px sizes, mirror, undo).
+  - **Mix parts:** a different skin for each body part.
+  - **Extras:** hat, face accessory, cape, outline.
+- **Save & wear** puts it on. **Copy code** gives you an `OVOSKIN-…` code to share. Paste a friend's code into the import box to get their skin.
 
 ---
 
