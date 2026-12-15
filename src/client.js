@@ -57,6 +57,9 @@
   }
 
   var CHANGELOG = [
+    'New OvO black & white look for the whole client: menu, home screen, hotbar, map editor, multiplayer and HUD.',
+    'All 40 items have new 3D icons and sprites modelled in Blender.',
+    'The game\'s own buttons, timer and menus are replaced: new pause menu (Esc or P), level select, options, restart and timer. Turn off "Game UI" to bring the originals back.',
     'Only Up maps upgraded: coins, a start sign and the real flag on all 4; Floating Isles and Chaos Tower now have moving blocks and jump boosts (every jump re-tested by a bot).',
     'New OvO home screen in the OvO Client style: Play, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods, Settings.',
     'Multiplayer: create a room, share the code, see friends live, race with a countdown, chat, and knock each other around with items.',

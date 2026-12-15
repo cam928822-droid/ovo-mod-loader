@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+- **New OvO black & white look** everywhere: white panels, thick black outlines, and black-fill hover. It covers the menu, home screen, hotbar, Items page, map editor, multiplayer, HUD and pop-ups.
+- **3D item art**: all 40 items were modelled in Blender in the same black & white style. They are used for hotbar and Items-page icons and for the sprites you see in game. The home screen also gets a rendered background.
+- **The game's own GUI is replaced.** The in-level pause button, restart button and timer are swapped for new black & white ones, and the game's title buttons are hidden under the home screen. There's a new pause menu (Esc or P) with Resume, Restart, Levels, Home and Options. The new level select reads your real progress. The new Options screen has volume, music, sound and fullscreen. Turn off the **Game UI** module to get the originals back.
+
 ## 0.4.1
 - **Only Up maps upgraded** to the new map parts:
   - All 4 maps have coins (in place of gems), a start sign and the real finish flag.
