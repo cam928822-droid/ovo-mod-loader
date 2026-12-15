@@ -70,7 +70,7 @@
     var c = document.createElement('canvas');
     c.width = w; c.height = h;
     try { c.getContext('2d').drawImage(img, sx, sy, w, h, 0, 0, w, h); } catch (e) { return null; }
-    c.style.cssText = 'display:block;width:min(420px,62vw);height:auto;margin:0 auto;filter:invert(1) drop-shadow(0 4px 18px rgba(124,92,255,.45))';
+    c.style.cssText = 'display:block;width:min(420px,62vw);height:auto;margin:0 auto;filter:invert(1)';
     return c;
   }
 
@@ -80,7 +80,6 @@
     onEnable: function (ctx) {
       var root = null, buttons = [], sel = 0, logoHolder = null, shown = false;
 
-      var ACC = 'linear-gradient(90deg,#7c5cff,#22d3ee)';
       var items = [
         { label: 'Play', sub: 'Continue where you left off', big: true, run: function () { later(function () { if (!clickGameButton('play')) O().goToLevel(1); }); } },
         { label: 'Levels', icon: '☰', run: function () { later(function () { O().goTo(LEVELS); }); } },
@@ -95,25 +94,25 @@
 
       function select(i) {
         sel = (i + buttons.length) % buttons.length;
-        buttons.forEach(function (b, k) { b.setAttribute('data-sel', k === sel ? '1' : '0'); b.style.outline = k === sel ? '2px solid #22d3ee' : 'none'; });
+        buttons.forEach(function (b, k) { b.setAttribute('data-sel', k === sel ? '1' : '0'); b.style.outline = k === sel ? '3px solid #000' : 'none'; b.style.outlineOffset = k === sel ? '3px' : '0'; });
       }
 
       function build() {
-        root = el('div', 'position:fixed;inset:0;z-index:' + Z + ';display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,rgba(124,92,255,.22),rgba(6,7,14,.78) 70%);-webkit-backdrop-filter:blur(10px) brightness(.55);backdrop-filter:blur(10px) brightness(.55);font:14px system-ui,sans-serif;color:#eef0fb');
+        root = el('div', 'position:fixed;inset:0;z-index:' + Z + ';display:none;align-items:center;justify-content:center;background:#fff;font:700 14px system-ui,sans-serif;color:#000');
         root.setAttribute('data-ovo-ui', '');
-        var panel = el('div', 'width:min(520px,92vw);max-height:96vh;overflow:auto;box-sizing:border-box;padding:22px 24px 20px;border-radius:20px;background:rgba(13,15,24,.9);border:1px solid rgba(255,255,255,.1);box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 60px -20px #7c5cff');
+        var panel = el('div', 'width:min(520px,92vw);max-height:96vh;overflow:auto;box-sizing:border-box;padding:22px 24px 20px;border-radius:4px;background:#fff;border:5px solid #000;box-shadow:6px 6px 0 #000');
         logoHolder = el('div', 'min-height:40px;margin-bottom:6px');
-        logoHolder.appendChild(el('div', 'text-align:center;font:800 40px system-ui;letter-spacing:.08em;background:' + ACC + ';-webkit-background-clip:text;background-clip:text;color:transparent', 'OvO'));
+        logoHolder.appendChild(el('div', 'text-align:center;font:900 44px system-ui;letter-spacing:.1em;color:#000', 'OvO'));
         panel.appendChild(logoHolder);
-        panel.appendChild(el('div', 'text-align:center;color:#9aa3bd;font-size:12px;margin-bottom:16px', 'OvO Client'));
+        panel.appendChild(el('div', 'text-align:center;color:#000;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.12em;margin-bottom:16px', 'OvO Client'));
         var grid = el('div', 'display:grid;grid-template-columns:1fr 1fr;gap:10px');
         items.forEach(function (it, i) {
-          var b = el('button', 'box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(255,255,255,.12);border-radius:14px;color:#fff;cursor:pointer;font:650 15px system-ui,sans-serif;padding:13px 10px;transition:transform .12s,filter .12s;' +
-            (it.big ? 'grid-column:1/3;font-size:22px;padding:18px 10px;border-color:transparent;background:' + ACC : 'background:rgba(255,255,255,.07)'));
-          if (it.icon) b.appendChild(el('span', '', it.icon));
+          var b = el('button', 'box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:8px;padding:13px 10px;font-size:15px;' +
+            (it.big ? 'grid-column:1/3;font-size:26px;padding:18px 10px;border-width:5px;letter-spacing:.1em' : ''));
+          b.className = 'ovo-btn';
           var t = el('span', '');
           t.appendChild(document.createTextNode(it.label));
-          if (it.sub) t.appendChild(el('div', 'font:500 11px system-ui;opacity:.85;margin-top:2px', it.sub));
+          if (it.sub) t.appendChild(el('div', 'font:700 11px system-ui;text-transform:none;letter-spacing:0;margin-top:2px', it.sub));
           b.appendChild(t);
           b.addEventListener('mouseenter', function () { select(i); });
           b.addEventListener('click', function (e) { e.stopPropagation(); it.run(); });
@@ -122,7 +121,7 @@
         panel.appendChild(grid);
         root.appendChild(panel);
         // Keep the Mod Hub reachable (its own button hides on the title screen, behind this overlay).
-        var hubLink = el('button', 'position:absolute;left:14px;top:14px;border:1px solid rgba(255,255,255,.14);background:rgba(13,15,24,.85);color:#eef0fb;border-radius:10px;padding:7px 12px;font:650 12px system-ui,sans-serif;cursor:pointer', '☰ Mod Hub');
+        var hubLink = el('button', 'position:absolute;left:14px;top:14px;padding:6px 12px;font-size:12px', '☰ Mod Hub'); hubLink.className = 'ovo-btn';
         hubLink.title = 'Open the OvO Mod Hub menu';
         hubLink.addEventListener('click', function (e) {
           e.stopPropagation();

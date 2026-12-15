@@ -643,7 +643,7 @@
       g.font = '900 ' + (big ? 120 : 56) + 'px "Segoe UI",system-ui,sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.globalAlpha = clamp((countUntil - now) / 400, 0, 1);
-      g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,.55)'; g.fillStyle = countText === 'GO!' ? '#3ee08f' : '#ffffff';
+      g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,.55)'; g.fillStyle = '#ffffff';
       g.strokeText(countText, info.width / 2, info.height * 0.38);
       g.fillText(countText, info.width / 2, info.height * 0.38);
       g.restore();
@@ -671,17 +671,17 @@
     if (!hudEl || !S) return;
     var b = hudEl.body; b.textContent = '';
     var head = el('div', '', 'font-weight:800;margin-bottom:2px');
-    head.appendChild(el('span', 'Room ', 'opacity:.65')); head.appendChild(el('span', S.code, 'font-family:ui-monospace,Consolas,monospace;color:var(--ovo-accent2)'));
+    head.appendChild(el('span', 'Room ', 'opacity:.65')); head.appendChild(el('span', S.code, 'font-family:ui-monospace,Consolas,monospace;font-weight:900'));
     b.appendChild(head);
     sortedPlayers().forEach(function (p) {
       var row = el('div', '', 'display:flex;gap:6px;align-items:center');
-      row.appendChild(el('span', '', 'width:8px;height:8px;border-radius:50%;flex:none;background:' + (cleanColor(p.color) || '#fff')));
+      row.appendChild(el('span', '', 'width:12px;height:12px;border-radius:50%;flex:none;border:2px solid #000;background:' + (cleanColor(p.color) || '#fff')));
       row.appendChild(el('b', p.name + (p.host ? ' ★' : '') + (p.me ? ' (you)' : '')));
       var t = race && race.done[p.id] !== undefined ? race.done[p.id].toFixed(2) + 's' : whereLabel(p.w);
       row.appendChild(el('span', t, 'opacity:.65;font-size:12px'));
       b.appendChild(row);
     });
-    if (race) b.appendChild(el('div', race.phase === 'go' ? 'Race: ' + race.name : 'Race: ' + race.name + ' · ' + (race.phase === 'count' ? race.n + '…' : 'get ready'), 'margin-top:3px;font-size:12px;color:var(--ovo-accent2)'));
+    if (race) b.appendChild(el('div', race.phase === 'go' ? 'Race: ' + race.name : 'Race: ' + race.name + ' · ' + (race.phase === 'count' ? race.n + '…' : 'get ready'), 'margin-top:3px;font-size:12px;font-weight:900;text-transform:uppercase;border-top:2px solid #000;padding-top:3px'));
   }
   function sortedPlayers() {
     var list = Object.keys(S.players).map(function (k) { return S.players[k]; });
@@ -713,11 +713,11 @@
     if (!chatEl) {
       chatEl = document.createElement('div');
       chatEl.setAttribute('data-ovo-ui', '');
-      chatEl.style.cssText = 'position:fixed;left:16px;bottom:70px;z-index:2147483640;display:flex;flex-direction:column;gap:6px;pointer-events:none;max-width:360px;font-family:"Segoe UI",system-ui,sans-serif';
+      chatEl.style.cssText = 'position:fixed;left:16px;bottom:70px;z-index:2147483640;display:flex;flex-direction:column;gap:6px;pointer-events:none;max-width:360px;font-family:system-ui,sans-serif';
       document.body.appendChild(chatEl);
     }
-    var row = el('div', '', 'padding:7px 11px;border-radius:10px;background:rgba(12,14,22,.78);color:#eef1ff;font-size:13px;line-height:1.35;box-shadow:0 6px 20px rgba(0,0,0,.35);border-left:3px solid ' + (cleanColor(p.color) || '#fff') + ';transition:opacity .4s;word-wrap:break-word');
-    row.appendChild(el('b', p.name + ': ', 'color:' + (cleanColor(p.color) || '#fff')));
+    var row = el('div', '', 'padding:6px 10px;border-radius:3px;background:#fff;color:#000;font-weight:700;font-size:13px;line-height:1.35;box-shadow:3px 3px 0 #000;border:3px solid #000;border-left:10px solid ' + (cleanColor(p.color) || '#fff') + ';transition:opacity .4s;word-wrap:break-word');
+    row.appendChild(el('b', p.name + ': ', 'color:#000;text-transform:uppercase;font-weight:900'));
     row.appendChild(el('span', text));
     chatEl.appendChild(row);
     while (chatEl.children.length > 6) chatEl.removeChild(chatEl.firstChild);
@@ -729,7 +729,7 @@
     chatInput.setAttribute('data-ovo-ui', '');
     chatInput.maxLength = 80;
     chatInput.placeholder = 'Say something (Enter to send, Esc to cancel)';
-    chatInput.style.cssText = 'position:fixed;left:16px;bottom:24px;width:340px;z-index:2147483641;padding:8px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(12,14,22,.88);color:#eef1ff;font:13px "Segoe UI",system-ui,sans-serif;outline:none';
+    chatInput.style.cssText = 'position:fixed;left:16px;bottom:24px;width:340px;z-index:2147483641;padding:8px 11px;border-radius:3px;border:4px solid #000;box-shadow:4px 4px 0 #000;background:#fff;color:#000;font:700 13px system-ui,sans-serif;outline:none';
     var stop = function (e) { e.stopPropagation(); };
     chatInput.addEventListener('keydown', function (e) {
       e.stopPropagation();
@@ -830,7 +830,7 @@
       sortedPlayers().forEach(function (q) {
         var t = race && race.done[q.id] !== undefined ? ordinal(Object.keys(race.done).sort(function (a, b) { return race.done[a] - race.done[b]; }).indexOf(String(q.id)) + 1) + ' · ' + race.done[q.id].toFixed(2) + 's' : whereLabel(q.w);
         rows.appendChild(h('div', { class: 'listrow' }, [
-          h('span', { style: 'width:10px;height:10px;border-radius:50%;flex:none;background:' + (cleanColor(q.color) || '#fff') }),
+          h('span', { style: 'width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #000;background:' + (cleanColor(q.color) || '#fff') }),
           h('div', { class: 'grow' }, [h('b', { text: q.name + (q.me ? ' (you)' : '') }), h('small', { text: (q.host ? 'Host · ' : '') + t })])
         ]));
       });

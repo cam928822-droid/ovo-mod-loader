@@ -580,14 +580,14 @@
     var pct = 0;
     if (d.goal) { var full = Math.hypot(d.goal.x, d.goal.y) || 1; pct = Math.max(0, Math.min(100, (1 - Math.hypot(d.goal.x - lx, d.goal.y - ly) / full) * 100)); }
     var key = active.id || ('custom:' + d.name), best = store().best[key];
-    var t = active.won ? '<b style="color:#3ee08f">DONE!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
+    var t = active.won ? '<b>DONE!</b>' : ((performance.now() - active.t0) / 1000).toFixed(1) + 's';
     var gems = active.gems.filter(function (g) { return g.got; }).length;
     hudEl.querySelector('.b').innerHTML =
-      '<div style="display:flex;gap:10px;align-items:baseline"><b style="color:' + (d.color || '#22d3ee') + '">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
-      '<div style="margin:5px 0 3px;width:220px;height:7px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2))"></div></div>' +
+      '<div style="display:flex;gap:10px;align-items:baseline"><b style="text-transform:uppercase">' + M.client.ui.escape(d.name) + '</b><span class="dim">' + M.client.ui.escape(active.test ? 'Test play' : (d.diff || '')) + '</span></div>' +
+      '<div style="margin:5px 0 3px;width:220px;height:10px;border-radius:0;border:2px solid #000;background:#fff;overflow:hidden"><div style="height:100%;width:' + pct.toFixed(1) + '%;background:#000"></div></div>' +
       '<span class="mono">' + Math.max(0, Math.round(-ly / 10)) + 'm</span> <span class="dim">high · best ' + Math.round(active.maxH / 10) + 'm</span><br>' +
       '<span class="mono">' + t + '</span> <span class="dim">· PB ' + (best ? best.toFixed(2) + 's' : '--') + (active.gems.length ? ' · 💎 ' + gems + '/' + active.gems.length : '') + (active.coins.length ? ' · 🪙 ' + active.coins.filter(function (c) { return c.got; }).length + '/' + active.coins.length : '') + (active.checkpoint ? ' · ⚑' : '') + '</span>' +
-      (active.rec && active.rec.manual ? ' · <b style="color:#ff4d6d">⏺ REC</b>' : '') + (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
+      (active.rec && active.rec.manual ? ' · <b>⏺ REC</b>' : '') + (active.test ? '<br><span class="acc">Press ' + M.client.ui.keyName('Escape') + ' or “Leave Map” to go back to the editor</span>' : '');
   }
 
   /** Screen pixels per game pixel at a layer point. */

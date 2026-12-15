@@ -53,9 +53,9 @@
         if (ctx.get('showBest')) html += '<div class="dim mono" style="font-size:12px">PB ' + (best ? fmtTime(best, dec) : '--') + '</div>';
         var n = ctx.get('splits');
         if (n && splits.length) {
-          html += '<div style="margin-top:4px;border-top:1px solid rgba(255,255,255,.1);padding-top:4px;font-size:11.5px">';
+          html += '<div style="margin-top:4px;border-top:2px solid #000;padding-top:4px;font-size:11.5px">';
           splits.slice(0, n).forEach(function (s) {
-            var d = s.delta === null ? '' : (s.delta <= 0 ? '<span style="color:#3ee08f">' : '<span style="color:#ff6b6b">+') + s.delta.toFixed(2) + '</span>';
+            var d = s.delta === null ? '' : (s.delta <= 0 ? '<span style="font-weight:900">' : '<span style="text-decoration:underline">+') + s.delta.toFixed(2) + '</span>';
             html += '<div class="mono" style="display:flex;gap:10px;justify-content:space-between"><span class="dim">' + esc(s.name.replace('Level ', 'L')) + '</span><span>' + fmtTime(s.t, dec) + ' ' + d + '</span></div>';
           });
           html += '</div>';
@@ -74,7 +74,7 @@
       layout: { type: 'select', label: 'Keys', default: 'arrows', options: [{ value: 'arrows', label: 'Arrows' }, { value: 'wasd', label: 'WASD' }, { value: 'both', label: 'Both' }] },
       space: { type: 'toggle', label: 'Show space bar', default: true },
       size: { type: 'slider', label: 'Key size', default: 38, min: 24, max: 70, step: 1, unit: 'px' },
-      color: { type: 'color', label: 'Pressed color', default: '#7c5cff' }
+      color: { type: 'color', label: 'Pressed color', default: '#000000' }
     },
     onEnable: function (ctx) {
       var hud = ctx.createHud({ bare: true });
@@ -83,7 +83,7 @@
         var s = ctx.get('size');
         var el = document.createElement('div');
         el.textContent = label;
-        el.style.cssText = 'display:grid;place-items:center;width:' + (w || s) + 'px;height:' + s + 'px;border-radius:8px;background:rgba(12,14,22,.62);border:1px solid rgba(255,255,255,.1);font-weight:800;font-size:' + Math.round(s * 0.38) + 'px;transition:background .06s,transform .06s';
+        el.style.cssText = 'display:grid;place-items:center;width:' + (w || s) + 'px;height:' + s + 'px;border-radius:3px;background:#fff;color:#000;border:3px solid #000;font-weight:900;font-size:' + Math.round(s * 0.38) + 'px;transition:background .06s,transform .06s';
         keys[code] = keys[code] || [];
         keys[code].push(el);
         return el;
@@ -122,9 +122,9 @@
         Object.keys(keys).forEach(function (code) {
           var on = !!O().keys[code];
           keys[code].forEach(function (el) {
-            el.style.background = on ? col : 'rgba(12,14,22,.62)';
+            el.style.background = on ? col : '#fff';
             el.style.transform = on ? 'scale(.94)' : 'none';
-            el.style.color = on ? '#fff' : 'var(--ovo-hud-text)';
+            el.style.color = on ? '#fff' : '#000';
           });
         });
       });
@@ -153,7 +153,7 @@
           if (ctx.get('graph')) {
             var g = cv.getContext('2d'); g.clearRect(0, 0, 80, 22);
             var mx = Math.max.apply(null, hist.concat([60]));
-            g.strokeStyle = getComputedStyle(M.hudLayer()).getPropertyValue('--ovo-accent') || '#7c5cff'; g.lineWidth = 1.5;
+            g.strokeStyle = getComputedStyle(M.hudLayer()).getPropertyValue('--ovo-accent') || '#000'; g.lineWidth = 1.5;
             g.beginPath();
             hist.forEach(function (v, i) { var x = i * 2, y = 21 - v / mx * 20; if (i) g.lineTo(x, y); else g.moveTo(x, y); });
             g.stroke();
@@ -216,9 +216,9 @@
         var right = ctx.get('align') === 'right', t = performance.now() / 20, bg = ctx.get('bg');
         var html = '<div style="display:flex;flex-direction:column;align-items:' + (right ? 'flex-end' : 'flex-start') + '">';
         list.forEach(function (m, i) {
-          var col = ctx.get('rainbow') ? 'hsl(' + ((t + i * 18) % 360) + ',90%,65%)' : 'var(--ovo-accent)';
+          var col = ctx.get('rainbow') ? 'hsl(' + ((t + i * 18) % 360) + ',90%,40%)' : 'var(--ovo-accent)';
           var bar = ctx.get('bars') ? 'border-' + (right ? 'right' : 'left') + ':3px solid ' + col + ';' : '';
-          html += '<div style="background:rgba(10,12,20,' + bg + ');' + bar + 'padding:2px 8px;font-weight:700;font-size:13px;color:' + col + ';text-shadow:0 1px 6px rgba(0,0,0,.5)">' + esc(m.name) + '</div>';
+          html += '<div style="background:rgba(255,255,255,' + Math.max(bg, 0.85) + ');' + bar + 'padding:2px 8px;font-weight:700;font-size:13px;color:' + col + '">' + esc(m.name) + '</div>';
         });
         html += '</div>';
         if (hud.body.innerHTML !== html) hud.body.innerHTML = html;
@@ -248,7 +248,7 @@
         if (ctx.get('version') && M.game.version) parts.push('v' + esc(M.game.version));
         if (ctx.get('fps')) parts.push(fps + ' fps');
         if (ctx.get('time')) parts.push(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-        hud.body.innerHTML = '<span style="font-weight:900;font-size:15px;background:linear-gradient(90deg,var(--ovo-accent),var(--ovo-accent2));-webkit-background-clip:text;background-clip:text;color:transparent">' + esc(ctx.get('text')) + '</span>' +
+        hud.body.innerHTML = '<span style="font-weight:900;font-size:15px;text-transform:uppercase;letter-spacing:.06em">' + esc(ctx.get('text')) + '</span>' +
           (parts.length ? ' <span class="dim" style="font-size:12px">· ' + parts.join(' · ') + '</span>' : '');
       });
     }

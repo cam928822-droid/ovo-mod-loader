@@ -130,16 +130,16 @@
     hudLayer.setAttribute('data-ovo-ui', '');
     var css = document.createElement('style');
     css.textContent = [
-      '#ovo-hud-layer{position:fixed;inset:0;pointer-events:none;z-index:2147483600;font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;--ovo-accent:#7c5cff;--ovo-accent2:#22d3ee;--ovo-hud-bg:rgba(12,14,22,.62);--ovo-hud-text:#eef1ff;--ovo-hud-radius:10px;--ovo-hud-scale:1}',
-      '#ovo-hud-layer .ovo-hud{position:absolute;color:var(--ovo-hud-text);background:var(--ovo-hud-bg);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);border-radius:var(--ovo-hud-radius);padding:6px 10px;font-size:13px;line-height:1.35;white-space:nowrap;box-shadow:0 6px 24px rgba(0,0,0,.35);transform-origin:top left;transform:scale(var(--ovo-hud-scale));user-select:none}',
-      '#ovo-hud-layer .ovo-hud.bare{background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0}',
-      '#ovo-hud-layer.editing{pointer-events:auto;background:rgba(0,0,0,.25)}',
-      '#ovo-hud-layer.editing .ovo-hud{cursor:grab;outline:1px dashed var(--ovo-accent);outline-offset:3px}',
+      '#ovo-hud-layer{position:fixed;inset:0;pointer-events:none;z-index:2147483600;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--ovo-accent:#000;--ovo-accent2:#000;--ovo-hud-bg:rgba(255,255,255,1);--ovo-hud-text:#000;--ovo-hud-radius:3px;--ovo-hud-scale:1}',
+      '#ovo-hud-layer .ovo-hud{position:absolute;color:var(--ovo-hud-text);background:var(--ovo-hud-bg);border:3px solid #000;border-radius:var(--ovo-hud-radius);padding:5px 10px;font-size:13px;font-weight:700;line-height:1.35;white-space:nowrap;box-shadow:3px 3px 0 #000;transform-origin:top left;transform:scale(var(--ovo-hud-scale));user-select:none}',
+      '#ovo-hud-layer .ovo-hud.bare{background:none;border:0;box-shadow:none;padding:0}',
+      '#ovo-hud-layer.editing{pointer-events:auto;background:rgba(255,255,255,.35)}',
+      '#ovo-hud-layer.editing .ovo-hud{cursor:grab;outline:2px dashed #000;outline-offset:3px}',
       '#ovo-hud-layer.editing .ovo-hud:active{cursor:grabbing}',
-      '#ovo-hud-layer .ovo-hud-label{display:none;position:absolute;top:-18px;left:0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ovo-accent)}',
+      '#ovo-hud-layer .ovo-hud-label{display:none;position:absolute;top:-20px;left:0;font-size:10px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:#000;padding:1px 5px}',
       '#ovo-hud-layer.editing .ovo-hud-label{display:block}',
       '#ovo-hud-layer .acc{color:var(--ovo-accent)}',
-      '#ovo-hud-layer .dim{opacity:.65}',
+      '#ovo-hud-layer .dim{color:#666}',
       '#ovo-hud-layer .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}'
     ].join('');
     hudLayer.appendChild(css);
@@ -606,8 +606,46 @@
   // ---------------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------
+  // Shared look: the OvO black & white theme (M.ui). Every standalone DOM UI uses these tokens/classes.
+  // ---------------------------------------------------------------------------
+  var theme = {
+    bg: '#fff', fg: '#000', grey: '#666', line: '#000',
+    border: 3, borderThick: 5, radius: 3,
+    font: 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
+    mono: 'ui-monospace,Consolas,monospace',
+    shadow: '4px 4px 0 #000'
+  };
+  var UI_CSS = [
+    '.ovo-box{background:#fff;color:#000;border:4px solid #000;border-radius:3px;box-shadow:4px 4px 0 #000;font:700 13px system-ui,-apple-system,"Segoe UI",sans-serif;box-sizing:border-box}',
+    '.ovo-box *{box-sizing:border-box}',
+    '.ovo-h{font:900 14px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:#000}',
+    '.ovo-muted{color:#666;font-weight:600}',
+    '.ovo-btn{background:#fff;color:#000;border:3px solid #000;border-radius:3px;font:800 13px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;padding:8px 12px;box-sizing:border-box;transition:none}',
+    '.ovo-btn:hover,.ovo-btn.on,.ovo-btn[data-sel="1"]{background:#000;color:#fff}',
+    '.ovo-btn:disabled{opacity:.4;cursor:default}',
+    '.ovo-inp{background:#fff;color:#000;border:3px solid #000;border-radius:3px;font:700 13px system-ui,sans-serif;padding:6px 8px;outline:none;box-sizing:border-box}',
+    '.ovo-inp:focus{box-shadow:3px 3px 0 #000}',
+    '.ovo-slot{background:#fff;color:#000;border:3px solid #000;border-radius:3px;box-sizing:border-box}',
+    '.ovo-slot.sel{border-width:6px;background:#fff}',
+    '.ovo-tag{display:inline-block;border:2px solid #000;border-radius:2px;padding:0 6px;font:800 10px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;background:#fff;color:#000}'
+  ].join('');
+  var uiStyleEl = null;
+  function uiInject() {
+    if (uiStyleEl && uiStyleEl.parentNode) return;
+    uiStyleEl = document.createElement('style');
+    uiStyleEl.id = 'ovo-ui-style';
+    uiStyleEl.setAttribute('data-ovo-ui', '');
+    uiStyleEl.textContent = UI_CSS;
+    (document.head || document.documentElement).appendChild(uiStyleEl);
+  }
+  var ui = { theme: theme, css: UI_CSS, inject: uiInject, cls: { box: 'ovo-box', btn: 'ovo-btn', inp: 'ovo-inp', h: 'ovo-h', muted: 'ovo-muted', slot: 'ovo-slot', tag: 'ovo-tag' } };
+  uiInject();
+
   global.OvOMods = {
     version: LOADER_VERSION,
+    ui: ui,
     register: register,
     enable: enable,
     disable: disable,
