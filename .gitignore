@@ -6,3 +6,5 @@ games/*
 node_modules/
 .DS_Store
 Thumbs.db
+blender/out_raw/
+__pycache__/

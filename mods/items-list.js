@@ -14,7 +14,7 @@
     var e = {
       x: a.ox + ux * 16, y: a.oy + uy * 16, vx: ux * sp, vy: uy * sp, g: o.g || 0, r: o.r || 4, life: o.life || 2,
       color: o.color || '#fff', breaks: o.breaks === undefined ? 'hazard' : o.breaks, pierce: o.pierce, mode: o.mode || 'die', bounce: o.bounce,
-      trail: o.trail !== false, emoji: o.emoji, tag: o.tag, stickLife: o.stickLife, onHit: o.onHit, onEnd: o.onEnd, update: o.update, draw: o.draw
+      trail: o.trail !== false, emoji: o.emoji, sprite: o.sprite, spin: o.spin, tag: o.tag, stickLife: o.stickLife, onHit: o.onHit, onEnd: o.onEnd, update: o.update, draw: o.draw
     };
     return A.proj(e);
   }
@@ -39,7 +39,7 @@
 
   D({ id: 'rocket-launcher', name: 'Rocket Launcher', icon: '🚀', group: 'Guns', desc: 'Slow rocket, big boom. Shoot your feet to rocket jump.', cooldown: 1.0,
     use: function () {
-      shoot({ speed: 420, r: 6, life: 3, color: '#ff6b6b', breaks: 'all', trail: true,
+      shoot({ speed: 420, r: 6, life: 3, color: '#ff6b6b', breaks: 'all', trail: true, sprite: 'rocket',
         update: function (e) { F().burst(e.x, e.y, { count: 1, speed: 40, color: '#ffb347', life: 0.3, size: 3, gravity: 0 }); },
         onEnd: function (e) { A.explode(e.x, e.y, 90, { power: 950, source: 'rocket' }); } });
       muzzle('#ff9f43', 6); A.sfx('whoosh'); recoil(80);
@@ -243,7 +243,7 @@
   D({ id: 'boomerang', name: 'Boomerang', icon: '🪃', group: 'Guns', desc: 'Flies out, slices every spike on the way and comes back.', cooldown: 0.6,
     use: function () {
       if (A.find('boomerang').length) return false;
-      shoot({ speed: 720, r: 10, life: 3, color: '#ffb347', breaks: 'hazard', pierce: true, mode: 'pass', tag: 'boomerang', emoji: '🪃', trail: false,
+      shoot({ speed: 720, r: 10, life: 3, color: '#ffb347', breaks: 'hazard', pierce: true, mode: 'pass', tag: 'boomerang', emoji: '🪃', sprite: 'boomerang', spin: 16, trail: false,
         update: function (e, dt) {
           if (e.age > 0.65) {
             var c = A.center(); if (!c) { e.dead = true; return; }
@@ -263,7 +263,7 @@
   D({ id: 'grenade', name: 'Grenade', icon: '💣', group: 'Explosives', desc: 'Bouncing grenade with a 2 second fuse.', cooldown: 0.8,
     use: function () {
       var a = A.a, sp = Math.min(850, 300 + a.dist * 1.2);
-      shoot({ speed: sp, g: 900, r: 7, life: 2, color: '#6b7a4a', breaks: null, mode: 'bounce', bounce: 0.45, trail: false, emoji: '💣',
+      shoot({ speed: sp, g: 900, r: 7, life: 2, color: '#6b7a4a', breaks: null, mode: 'bounce', bounce: 0.45, trail: false, emoji: '💣', sprite: 'grenade', spin: 6,
         onEnd: function (e) { A.explode(e.x, e.y, 100, { power: 850, source: 'grenade' }); } });
       A.tone(300, 0.08, 'square', 200, 0.4);
     } });
@@ -475,7 +475,7 @@
 
   D({ id: 'rubber-chicken', name: 'Rubber Chicken', icon: '🐔', group: 'Melee & fun', desc: 'Throw a squeaky chicken. It bounces and bonks whoever it meets.', cooldown: 0.7,
     use: function () {
-      shoot({ speed: 700, g: 800, r: 9, life: 4, color: '#fff', breaks: null, mode: 'bounce', bounce: 0.75, emoji: '🐔', trail: false,
+      shoot({ speed: 700, g: 800, r: 9, life: 4, color: '#fff', breaks: null, mode: 'bounce', bounce: 0.75, emoji: '🐔', sprite: 'chicken', spin: 8, trail: false,
         onHit: function (e) { A.tone(rnd(900, 1300), 0.12, 'square', 600, 0.5); F().text('SQUEAK', e.x, e.y - 12, { size: 12, color: '#ffd166', life: 0.6 }); A.blast(e.x, e.y, 55, e.vx * 0.8, e.vy * 0.8 - 100, { source: 'chicken' }); } });
       A.tone(1100, 0.1, 'square', 1500, 0.5);
     } });

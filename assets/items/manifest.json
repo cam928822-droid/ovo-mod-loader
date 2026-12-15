@@ -1,0 +1,173 @@
+{
+ "base": "items/",
+ "items": {
+  "pistol": {
+   "icon": "pistol.png",
+   "sprite": "pistol-s.png"
+  },
+  "shotgun": {
+   "icon": "shotgun.png",
+   "sprite": "shotgun-s.png"
+  },
+  "rocket-launcher": {
+   "icon": "rocket-launcher.png",
+   "sprite": "rocket-launcher-s.png"
+  },
+  "sniper": {
+   "icon": "sniper.png",
+   "sprite": "sniper-s.png"
+  },
+  "minigun": {
+   "icon": "minigun.png",
+   "sprite": "minigun-s.png"
+  },
+  "laser": {
+   "icon": "laser.png",
+   "sprite": "laser-s.png"
+  },
+  "freeze-ray": {
+   "icon": "freeze-ray.png",
+   "sprite": "freeze-ray-s.png"
+  },
+  "gravity-gun": {
+   "icon": "gravity-gun.png",
+   "sprite": "gravity-gun-s.png"
+  },
+  "portal-gun": {
+   "icon": "portal-gun.png",
+   "sprite": "portal-gun-s.png"
+  },
+  "grapple-gun": {
+   "icon": "grapple-gun.png",
+   "sprite": "grapple-gun-s.png"
+  },
+  "flamethrower": {
+   "icon": "flamethrower.png",
+   "sprite": "flamethrower-s.png"
+  },
+  "lightning-gun": {
+   "icon": "lightning-gun.png",
+   "sprite": "lightning-gun-s.png"
+  },
+  "black-hole-gun": {
+   "icon": "black-hole-gun.png",
+   "sprite": "black-hole-gun-s.png"
+  },
+  "crossbow": {
+   "icon": "crossbow.png",
+   "sprite": "crossbow-s.png"
+  },
+  "paint-gun": {
+   "icon": "paint-gun.png",
+   "sprite": "paint-gun-s.png"
+  },
+  "bubble-gun": {
+   "icon": "bubble-gun.png",
+   "sprite": "bubble-gun-s.png"
+  },
+  "snowball-launcher": {
+   "icon": "snowball-launcher.png",
+   "sprite": "snowball-launcher-s.png"
+  },
+  "boomerang": {
+   "icon": "boomerang.png",
+   "sprite": "boomerang-s.png"
+  },
+  "grenade": {
+   "icon": "grenade.png",
+   "sprite": "grenade-s.png"
+  },
+  "sticky-bomb": {
+   "icon": "sticky-bomb.png",
+   "sprite": "sticky-bomb-s.png"
+  },
+  "dynamite": {
+   "icon": "dynamite.png",
+   "sprite": "dynamite-s.png"
+  },
+  "mine": {
+   "icon": "mine.png",
+   "sprite": "mine-s.png"
+  },
+  "nuke": {
+   "icon": "nuke.png",
+   "sprite": "nuke-s.png"
+  },
+  "jetpack": {
+   "icon": "jetpack.png",
+   "sprite": "jetpack-s.png"
+  },
+  "glider": {
+   "icon": "glider.png",
+   "sprite": "glider-s.png"
+  },
+  "spring-shoes": {
+   "icon": "spring-shoes.png",
+   "sprite": "spring-shoes-s.png"
+  },
+  "teleport-pearl": {
+   "icon": "teleport-pearl.png",
+   "sprite": "teleport-pearl-s.png"
+  },
+  "balloon": {
+   "icon": "balloon.png",
+   "sprite": "balloon-s.png"
+  },
+  "umbrella": {
+   "icon": "umbrella.png",
+   "sprite": "umbrella-s.png"
+  },
+  "human-cannon": {
+   "icon": "human-cannon.png",
+   "sprite": "human-cannon-s.png"
+  },
+  "block-placer": {
+   "icon": "block-placer.png",
+   "sprite": "block-placer-s.png"
+  },
+  "bridge-builder": {
+   "icon": "bridge-builder.png",
+   "sprite": "bridge-builder-s.png"
+  },
+  "trampoline-placer": {
+   "icon": "trampoline-placer.png",
+   "sprite": "trampoline-placer-s.png"
+  },
+  "eraser-gun": {
+   "icon": "eraser-gun.png",
+   "sprite": "eraser-gun-s.png"
+  },
+  "sword": {
+   "icon": "sword.png",
+   "sprite": "sword-s.png"
+  },
+  "hammer": {
+   "icon": "hammer.png",
+   "sprite": "hammer-s.png"
+  },
+  "lightsaber": {
+   "icon": "lightsaber.png",
+   "sprite": "lightsaber-s.png"
+  },
+  "rubber-chicken": {
+   "icon": "rubber-chicken.png",
+   "sprite": "rubber-chicken-s.png"
+  },
+  "banana-peel": {
+   "icon": "banana-peel.png",
+   "sprite": "banana-peel-s.png"
+  },
+  "confetti-cannon": {
+   "icon": "confetti-cannon.png",
+   "sprite": "confetti-cannon-s.png"
+  }
+ },
+ "projectiles": {
+  "arrow": "proj-arrow.png",
+  "boomerang": "proj-boomerang.png",
+  "bullet": "proj-bullet.png",
+  "chicken": "proj-chicken.png",
+  "grenade": "proj-grenade.png",
+  "rocket": "proj-rocket.png"
+ }
+}
