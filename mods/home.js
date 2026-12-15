@@ -82,14 +82,14 @@
 
       var items = [
         { label: 'Play', sub: 'Continue where you left off', big: true, run: function () { later(function () { if (!clickGameButton('play')) O().goToLevel(1); }); } },
-        { label: 'Levels', icon: '☰', run: function () { later(function () { O().goTo(LEVELS); }); } },
+        { label: 'Levels', icon: '☰', run: function () { if (M.gameui && M.gameui.openLevels) M.gameui.openLevels(); else later(function () { O().goTo(LEVELS); }); } },
         { label: 'Skins', icon: '🎨', run: function () { page('Skins'); } },
         { label: 'Maps', icon: '🗺', run: function () { page('Maps'); } },
         { label: 'Map Editor', icon: '🛠', run: function () { if (M.maps && M.maps.editor) M.maps.editor.open(); else page('Maps'); } },
         { label: 'Multiplayer', icon: '👥', run: function () { page('Multiplayer'); } },
         { label: 'Items', icon: '🎒', run: function () { page('Items'); } },
         { label: 'Mods', icon: '⚙', run: function () { page('Home'); } },
-        { label: 'Settings', icon: '🔧', run: function () { later(function () { O().goTo(SETTINGS); }); } }
+        { label: 'Settings', icon: '🔧', run: function () { if (M.gameui && M.gameui.openOptions) M.gameui.openOptions(); else later(function () { O().goTo(SETTINGS); }); } }
       ];
 
       function select(i) {
@@ -148,7 +148,7 @@
         var o = O();
         if (!o || !o.ready()) return false;
         if (o.layoutName() !== TITLE) return false;
-        if (hubOpen() || clientOpen()) return false;
+        if (hubOpen() || clientOpen() || (M.gameui && M.gameui.isOpen && M.gameui.isOpen())) return false;
         if (M.maps && M.maps.editor && M.maps.editor.isOpen && M.maps.editor.isOpen()) return false;
         return true;
       }
@@ -170,7 +170,7 @@
       ctx.onCleanup(function () { clearInterval(iv); });
 
       ctx.listen(window, 'keydown', function (e) {
-        if (!shown) return;
+        if (!shown || (M.gameui && M.gameui.isOpen && M.gameui.isOpen())) return;
         var k = e.key;
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' '].indexOf(k) === -1) return;
         var t = e.target;

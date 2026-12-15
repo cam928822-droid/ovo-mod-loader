@@ -17,6 +17,7 @@
     "mapeditor-shapes.js",
     "mapeditor-ui.js",
     "home.js",
+    "gameui.js",
     "items.js",
     "items-list.js",
     "multiplayer.js",
