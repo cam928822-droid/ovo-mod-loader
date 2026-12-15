@@ -670,6 +670,40 @@
   api.inputY = function () { return (api.down('ArrowDown', 'KeyS') ? 1 : 0) - (api.down('ArrowUp', 'KeyW', 'Space') ? 1 : 0); };
 
   // ---------------------------------------------------------------------------
+  // Fullscreen fix. Going fullscreen with requestFullscreen() (our Fullscreen
+  // module, the browser, F11 on some sites...) leaves C2's fullscreen_scaling
+  // at 0, so setSize lays the game out as a small fixed box. While fullscreen,
+  // use "scale outer" (3, the game's own mode) and re-run setSize; put the old
+  // value back on exit.
+  // ---------------------------------------------------------------------------
+  var fsPrevScaling = null;
+  function isFullscreen() {
+    var d = document;
+    return !!(d.fullscreenElement || d.webkitFullscreenElement || d.webkitIsFullScreen || d.mozFullScreen || d.msFullscreenElement);
+  }
+  function fsResize() {
+    var rt = api.rt();
+    if (rt && typeof rt.setSize === 'function') {
+      try { rt.setSize(global.innerWidth, global.innerHeight, true); } catch (e) { console.warn('[OvOMods] setSize failed', e); }
+    }
+  }
+  function onFullscreenChange() {
+    var rt = api.rt();
+    if (!rt) return;
+    if (isFullscreen()) {
+      if (!rt.fullscreen_scaling) { fsPrevScaling = rt.fullscreen_scaling || 0; rt.fullscreen_scaling = 3; }
+    } else if (fsPrevScaling !== null) {
+      rt.fullscreen_scaling = fsPrevScaling; fsPrevScaling = null;
+    }
+    // The browser's resize event can come before or after this one.
+    global.requestAnimationFrame(fsResize);
+    setTimeout(fsResize, 200);
+  }
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  api.isFullscreen = isFullscreen;
+
+  // ---------------------------------------------------------------------------
   // Main loop: hook when the runtime appears, watch levels, draw overlay
   // ---------------------------------------------------------------------------
   M.on('tick', function () {

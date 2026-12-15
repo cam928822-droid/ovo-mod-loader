@@ -222,7 +222,7 @@
         default: d.default,
         min: d.min, max: d.max, step: d.step, unit: d.unit || '',
         options: d.options || [],
-        description: d.description || '',
+        description: d.description || d.help || d.hint || d.desc || '',
         showIf: d.showIf || null,
         onClick: d.onClick || null,
         group: d.group || ''

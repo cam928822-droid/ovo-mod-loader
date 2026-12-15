@@ -14,7 +14,19 @@
   global.__ovoClientLoaded = true;
 
   var store = M._store;
-  var CATEGORIES = ['Movement', 'Player', 'World', 'Render', 'HUD', 'Skins', 'Glitch', 'Fun', 'Effects', 'Challenges', 'Maps', 'Misc'];
+  // Sidebar groups. Categories that show up later (new mod files, added mods)
+  // still appear: unknown ones go under Tools.
+  var GROUPS = [
+    ['Gameplay', ['Movement', 'Player', 'World']],
+    ['Look', ['Render', 'Effects', 'HUD', 'Skins']],
+    ['Play', ['Maps', 'Challenges', 'Fun', 'Items', 'Multiplayer']],
+    ['Tools', ['Glitch', 'Misc']]
+  ];
+  var SPECIAL_PAGES = { Home: 1, All: 1, Favorites: 1, Recent: 1, Settings: 1, Keybinds: 1 };
+  // Starter row on the Home page (module ids; missing ones are skipped).
+  var STARTER = ['speed', 'noclip', 'fly', 'god-mode', 'hitboxes', 'timer', 'map-editor'];
+  // Page shortcuts in the starter row: [page, description].
+  var STARTER_PAGES = [['Skins', 'Equip any OvO skin, mix parts, add hats and capes.']];
   var ICONS = {
     Movement: '<path d="M13 4l7 8-7 8M4 12h15"/>',
     Player: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.2-4 4-6 7-6s5.8 2 7 6"/>',
@@ -28,6 +40,9 @@
     Challenges: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 6h3v2a3 3 0 0 1-3 3M7 6H4v2a3 3 0 0 0 3 3"/>',
     Maps: '<path d="M12 3l7 18H5zM9.5 14h5M8 18h8"/>',
     Skins: '<path d="M8 3l-5 4 3 4 2-1v11h8V10l2 1 3-4-5-4c-.6 1.7-2.1 2.8-4 2.8S8.6 4.7 8 3z"/>',
+    Items: '<path d="M4 15l7-7 3 3-7 7H4zM14 5l2-2 5 5-2 2M12.5 6.5l5 5"/>',
+    Multiplayer: '<circle cx="8.5" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.8-3.2 3-5 5.5-5s4.7 1.8 5.5 5M14.5 14.2c.6-.2 1.3-.3 2-.3 2.2 0 3.9 1.6 4.5 4.6"/>',
+    Home: '<path d="M4 11l8-6.5 8 6.5M6.5 9.5V19.5h11V9.5"/>',
     Favorites: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
     Recent: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     Keybinds: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
@@ -88,12 +103,14 @@
     '.logo{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,var(--a),var(--a2));color:#fff;font-weight:900;font-size:13px;letter-spacing:-.5px;box-shadow:0 6px 20px -6px var(--a)}',
     '.brand b{display:block;font-size:15px;letter-spacing:.02em;background:linear-gradient(90deg,#fff,#c9cdf5);-webkit-background-clip:text;background-clip:text;color:transparent}',
     '.brand small{display:block;color:var(--dim);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}',
-    '.navlbl{color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:8px 10px 4px;flex:none}',
-    '.nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--muted);padding:7px 10px;flex:none;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}',
+    '.navlbl{color:var(--dim);font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:10px 10px 3px;flex:none}',
+    '.navs{display:flex;flex-direction:column;flex:none}',
+    '.nav{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--muted);padding:6px 10px;flex:none;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;text-align:left;position:relative;transition:background .15s,color .15s}',
     '.nav:hover{background:var(--panel2);color:var(--text)}',
     '.nav.on{background:linear-gradient(90deg,color-mix(in srgb,var(--a) 26%,transparent),transparent);color:#fff}',
     '.nav.on:before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--a);box-shadow:0 0 12px var(--a)}',
     '.nav .cnt{margin-left:auto;font-size:11px;color:var(--dim);font-weight:700;background:var(--panel);border-radius:999px;padding:1px 7px;min-width:22px;text-align:center}',
+    '.nav .cnt:empty{display:none}',
     '.nav.on .cnt{color:#fff;background:color-mix(in srgb,var(--a) 45%,transparent)}',
     '.side .grow{flex:1;min-height:8px}',
     '.foot{color:var(--dim);font-size:11px;padding:10px 10px 0;line-height:1.5}',
@@ -109,19 +126,27 @@
     '.chip.on{border-color:transparent;background:color-mix(in srgb,var(--a) 30%,transparent);color:#fff}',
     '.iconbtn{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);cursor:pointer;flex:none}',
     '.iconbtn:hover{color:#fff;background:var(--panel2)}',
-    '.body{flex:1;display:grid;grid-template-columns:1fr 0px;min-height:0;transition:grid-template-columns .25s cubic-bezier(.2,.8,.2,1)}',
-    '.body.detail{grid-template-columns:1fr 330px}',
+    '.body{flex:1;display:flex;position:relative;min-height:0;overflow:hidden}',
+    '.body>.grid,.body>.page{flex:1;min-width:0}',
     '.grid{overflow:auto;padding:4px 18px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start}',
     '.grid.list{grid-template-columns:1fr}',
     '.grid::-webkit-scrollbar,.detail-pane::-webkit-scrollbar,.page::-webkit-scrollbar{width:8px}',
     '.grid::-webkit-scrollbar-thumb,.detail-pane::-webkit-scrollbar-thumb,.page::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}',
-    '.card{position:relative;display:flex;flex-direction:column;gap:6px;padding:13px 13px 11px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:96px;outline:none}',
+    '.card{position:relative;display:flex;flex-direction:column;gap:5px;padding:12px 13px 10px;border-radius:13px;background:var(--panel);border:1px solid var(--line);cursor:pointer;transition:transform .15s,background .15s,border-color .15s,box-shadow .15s;min-height:82px;outline:none}',
     '.card:hover,.card:focus-visible{background:var(--panel2);transform:translateY(-1px);border-color:rgba(255,255,255,.14)}',
     '.card.sel{border-color:color-mix(in srgb,var(--a) 70%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--a) 40%,transparent) inset}',
     '.card.en{background:linear-gradient(160deg,color-mix(in srgb,var(--a) 20%,transparent),color-mix(in srgb,var(--a2) 6%,transparent) 70%);border-color:color-mix(in srgb,var(--a) 45%,transparent)}',
     '.card .hd{display:flex;align-items:center;gap:8px}',
     '.card .nm{font-weight:700;font-size:13.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.card .ds{flex:none;color:var(--muted);font-size:12px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+    '.card .ds{flex:none;color:var(--muted);font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.gear{display:grid;place-items:center;border:0;background:none;color:var(--dim);cursor:pointer;width:24px;height:24px;padding:0;border-radius:7px;margin-left:auto;flex:none}',
+    '.gear:hover{color:#fff;background:var(--panel2)}',
+    '.card .match{font-size:11px;color:var(--a2);font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
+    '.card.link .ds{white-space:normal}',
+    '.gsec{grid-column:1/-1;display:flex;align-items:baseline;gap:8px;padding:8px 2px 0;color:var(--dim);font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}',
+    '.gsec:first-child{padding-top:0}',
+    '.gsec span{letter-spacing:0;text-transform:none;font-weight:550;font-size:11.5px}',
+    '.ghint{grid-column:1/-1;color:var(--dim);font-size:12px;padding:2px 2px 4px}',
     '.card .hd,.card .ft{flex:none}',
     '.card .ft{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:2px}',
     '.kbd{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;font-weight:700;color:var(--muted);background:rgba(255,255,255,.06);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px}',
@@ -137,7 +162,12 @@
     '.run:active{transform:scale(.96)}',
     '.empty{grid-column:1/-1;color:var(--muted);text-align:center;padding:50px 10px;line-height:1.6}',
     /* detail pane */
-    '.detail-pane{overflow:auto;border-left:1px solid var(--line);background:rgba(255,255,255,.02);min-width:0}',
+    '.detail-pane{position:absolute;top:0;right:0;bottom:0;z-index:3;width:min(360px,100%);overflow:auto;border-left:1px solid var(--line);background:rgba(16,18,29,.97);box-shadow:-24px 0 48px -12px rgba(0,0,0,.55);transform:translateX(105%);visibility:hidden;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s linear .26s}',
+    '.detail-pane.open{transform:none;visibility:visible;transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s}',
+    '.rst{border:0;background:none;color:var(--dim);font-size:14px;line-height:1;width:22px;height:22px;border-radius:6px;cursor:pointer;flex:none;opacity:.3;padding:0}',
+    '.rst.dirty{opacity:1;color:var(--a2)}',
+    '.rst:hover{background:var(--panel2);color:#fff}',
+    '.unit{color:var(--dim);font-size:11.5px;font-weight:650}',
     '.dp{padding:16px 16px 22px;display:grid;gap:14px}',
     '.dp-hd{display:flex;align-items:flex-start;gap:10px}',
     '.dp-hd h3{margin:0;font-size:16px;font-weight:750}',
@@ -147,6 +177,9 @@
     '.row{display:flex;align-items:center;gap:10px;min-height:28px}',
     '.row .lb{flex:1;min-width:0;color:#d9ddf0;font-size:12.5px;font-weight:550}',
     '.row .lb small{display:block;color:var(--dim);font-weight:500;font-size:11px;margin-top:1px}',
+    '.help{display:block;color:var(--dim);font-weight:500;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.col .top2 .grow{flex:1;min-width:0}',
+    '.col .top2{gap:8px}',
     '.col{display:grid;gap:6px}',
     '.col .top2{display:flex;align-items:center;justify-content:space-between;color:#d9ddf0;font-size:12.5px;font-weight:550}',
     '.val{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#fff;background:rgba(255,255,255,.07);border-radius:6px;padding:1px 7px}',
@@ -242,10 +275,10 @@
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
-  var host, root, win, gridEl, bodyEl, detailEl, titleEl, subEl, searchInput, navEls = {}, toastsEl, editbar, fab, siteStyle;
+  var host, root, win, gridEl, bodyEl, detailEl, titleEl, subEl, searchInput, navEls = {}, navWrap, navSig = '', toastsEl, editbar, fab, siteStyle;
   var state = {
     open: false,
-    page: store.menu.page || 'Movement', // a category, "Settings", or "All"
+    page: 'Home', // "Home", a category, "All", "Favorites", "Recent", "Settings" or "Keybinds"
     selected: null,
     query: '',
     enabledOnly: false
@@ -266,13 +299,10 @@
       h('div', { class: 'logo', text: 'OvO' }),
       h('div', null, [h('b', { text: 'OvO Client' }), h('small', { text: 'Mod Loader ' + M.version })])
     ]));
-    side.appendChild(h('div', { class: 'navlbl', text: 'Modules' }));
-    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
-      var b = h('button', { class: 'nav', onclick: function () { go(c); } });
-      b.innerHTML = icon(c === 'All' ? 'Bolt' : c) + '<span>' + c + '</span><span class="cnt"></span>';
-      navEls[c] = b;
-      side.appendChild(b);
-    });
+    ['Home', 'Favorites', 'Recent', 'All'].forEach(function (c) { side.appendChild(navButton(c, c === 'All' ? 'All modules' : c, c === 'All' ? 'Bolt' : c)); });
+    navWrap = h('div', { class: 'navs' });
+    side.appendChild(navWrap);
+    syncNav();
     side.appendChild(h('div', { class: 'grow' }));
     side.appendChild(h('div', { class: 'navlbl', text: 'Client' }));
     var kbBtn = h('button', { class: 'nav', onclick: function () { go('Keybinds'); } });
@@ -294,7 +324,14 @@
     subEl = h('span', { class: 'sub' });
     var searchWrap = h('label', { class: 'search' });
     searchWrap.innerHTML = icon('Search', 16);
-    searchInput = h('input', { type: 'text', placeholder: 'Search modules…  (Ctrl+F)', oninput: function () { state.query = searchInput.value.trim().toLowerCase(); if (state.query && state.page === 'Settings') state.page = 'All'; render(); } });
+    searchInput = h('input', { type: 'text', placeholder: 'Search modules and settings…  (Ctrl+F)', oninput: function () { state.query = searchInput.value.trim().toLowerCase(); state.selected = null; render(); } });
+    // Enter turns the top result on/off (or runs it).
+    searchInput.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || !state.query) return;
+      e.preventDefault();
+      var top = searchMods(state.query)[0];
+      if (top) activate(top.m);
+    });
     searchWrap.appendChild(searchInput);
     var enChip = h('button', { class: 'chip', text: 'Enabled', title: 'Only show enabled modules', onclick: function () { state.enabledOnly = !state.enabledOnly; enChip.classList.toggle('on', state.enabledOnly); render(); } });
     var layoutChip = h('button', { class: 'chip', text: cfg('cardStyle') === 'list' ? 'List' : 'Grid', title: 'Switch between grid and list', onclick: function () { setCfg('cardStyle', cfg('cardStyle') === 'list' ? 'grid' : 'list'); layoutChip.textContent = cfg('cardStyle') === 'list' ? 'List' : 'Grid'; render(); } });
@@ -303,6 +340,8 @@
     main.appendChild(h('div', { class: 'top' }, [h('div', null, [titleEl, subEl]), searchWrap, enChip, layoutChip, closeBtn]));
     bodyEl = h('div', { class: 'body' });
     gridEl = h('div', { class: 'grid' });
+    // Clicking empty space next to the cards closes the settings panel.
+    gridEl.addEventListener('click', function (e) { if (e.target === gridEl && state.selected) { state.selected = null; render(); } });
     detailEl = h('div', { class: 'detail-pane' });
     bodyEl.appendChild(gridEl);
     bodyEl.appendChild(detailEl);
@@ -342,6 +381,43 @@
     go(state.page, true);
   }
 
+  function navButton(page, label, ic) {
+    var b = h('button', { class: 'nav' + (state.page === page ? ' on' : ''), onclick: function () { go(page); } });
+    b.innerHTML = icon(ICONS[ic] ? ic : 'Bolt') + '<span>' + escapeHtml(label) + '</span><span class="cnt"></span>';
+    navEls[page] = b;
+    return b;
+  }
+
+  /** Every category that has modules or a page panel, in sidebar order. */
+  function categories() {
+    var seen = {};
+    M.list().forEach(function (m) { if (m.category) seen[m.category] = 1; });
+    Object.keys(extras).forEach(function (p) { if (!SPECIAL_PAGES[p]) seen[p] = 1; });
+    var out = [], known = {};
+    GROUPS.forEach(function (g) {
+      var cats = g[1].filter(function (c) { known[c] = 1; return seen[c]; });
+      if (g[0] === 'Tools') cats = cats.concat(Object.keys(seen).filter(function (c) { return !known[c]; }).sort());
+      if (cats.length) out.push([g[0], cats]);
+    });
+    return out;
+  }
+  function categoryList() { var out = []; categories().forEach(function (g) { out = out.concat(g[1]); }); return out; }
+
+  /** Rebuild the grouped category list when categories come or go. */
+  function syncNav() {
+    if (!navWrap) return;
+    var groups = categories();
+    var sig = JSON.stringify(groups);
+    if (sig === navSig) return;
+    navSig = sig;
+    Object.keys(navEls).forEach(function (k) { if (navEls[k].parentNode === navWrap) delete navEls[k]; });
+    navWrap.textContent = '';
+    groups.forEach(function (g) {
+      navWrap.appendChild(h('div', { class: 'navlbl', text: g[0] }));
+      g[1].forEach(function (c) { navWrap.appendChild(navButton(c, c, c)); });
+    });
+  }
+
   function applyTheme() {
     if (!root) return;
     root.style.setProperty('--a', cfg('accent'));
@@ -370,22 +446,24 @@
   // ---------------------------------------------------------------------------
   // Open / close / navigation
   // ---------------------------------------------------------------------------
-  function setOpen(open) {
+  /** Open (on the Home page, or on `page`) or close the menu. */
+  function setOpen(open, page) {
+    if (!root) return;
+    var wasOpen = state.open;
     state.open = open;
     root.classList.toggle('open', open);
     M.pauseKeybinds(open);
-    if (open) { render(); setTimeout(function () { if (!state.selected) searchInput.focus(); }, 60); }
-    else if (host.shadowRoot.activeElement) host.shadowRoot.activeElement.blur();
+    if (open) {
+      if (!wasOpen || page) go(page || 'Home');
+      else render();
+      setTimeout(function () { if (!state.selected) searchInput.focus(); }, 60);
+    } else if (host.shadowRoot.activeElement) host.shadowRoot.activeElement.blur();
   }
 
   function go(page, silent) {
     state.page = page;
     store.menu.page = page; M._save();
-    if (page !== 'Settings' && state.selected) {
-      var sel = M.get(state.selected);
-      if (!sel || (page !== 'All' && sel.category !== page)) state.selected = null;
-    }
-    if (page === 'Settings') state.selected = null;
+    state.selected = null;
     if (!silent) { searchInput.value = ''; state.query = ''; }
     Object.keys(navEls).forEach(function (k) { navEls[k].classList.toggle('on', k === page); });
     render();
@@ -394,8 +472,14 @@
   // ---------------------------------------------------------------------------
   // Rendering
   // ---------------------------------------------------------------------------
-  function favs() { store.favorites = store.favorites || {}; return store.favorites; }
-  function recent() { store.recent = store.recent || []; return store.recent; }
+  function favs() {
+    var f = store.favorites;
+    // Saved as a list of ids by some setups: an array loses its keys when saved.
+    if (Array.isArray(f)) { var o = {}; f.forEach(function (id) { if (typeof id === 'string') o[id] = true; }); store.favorites = f = o; }
+    else if (!f || typeof f !== 'object') store.favorites = f = {};
+    return f;
+  }
+  function recent() { if (!Array.isArray(store.recent)) store.recent = []; return store.recent; }
   function modsFor(page) {
     var all = M.list();
     if (page === 'Recent') {
@@ -404,19 +488,48 @@
     }
     return all.filter(function (m) {
       if (page === 'Favorites') { if (!favs()[m.id]) return false; }
-      else if (page !== 'All' && page !== 'Recent' && page !== 'Settings' && m.category !== page) return false;
-      if (state.enabledOnly && !m.enabled) return false;
-      if (state.query) {
-        var hay = (m.name + ' ' + m.description + ' ' + m.category).toLowerCase();
-        return hay.indexOf(state.query) !== -1;
-      }
-      return true;
+      else if (page !== 'All' && page !== 'Recent' && m.category !== page) return false;
+      return !(state.enabledOnly && !m.enabled);
     });
+  }
+
+  /**
+   * Search names, descriptions, setting labels and categories.
+   * Returns [{ m, score, hit }] best first; `hit` is the matching setting label.
+   */
+  function searchMods(q) {
+    var words = q.split(/\s+/).filter(Boolean);
+    var out = [];
+    M.list().forEach(function (m) {
+      if (state.enabledOnly && !m.enabled) return;
+      var name = m.name.toLowerCase(), desc = (m.description || '').toLowerCase(), score = 0, hit = '';
+      if (name.indexOf(q) === 0) score = 100;
+      else if (name.indexOf(q) !== -1) score = 80;
+      else if (m.id.indexOf(q) !== -1) score = 60;
+      else if (desc.indexOf(q) !== -1) score = 40;
+      var keys = Object.keys(m.settings), hay = name + ' ' + desc + ' ' + m.category.toLowerCase();
+      keys.forEach(function (k) {
+        var s = m.settings[k], lab = String(s.label || '').toLowerCase();
+        hay += ' ' + lab + ' ' + String(s.description || '').toLowerCase();
+        if (!hit && lab.indexOf(q) !== -1) { hit = s.label; if (score < 30) score = 30; }
+      });
+      if (!score && keys.some(function (k) { return String(m.settings[k].description || '').toLowerCase().indexOf(q) !== -1; })) score = 20;
+      if (!score && m.category.toLowerCase().indexOf(q) !== -1) score = 15;
+      if (!score && words.length > 1 && words.every(function (w) { return hay.indexOf(w) !== -1; })) score = 10;
+      if (score) out.push({ m: m, score: score, hit: score <= 30 ? hit : '' });
+    });
+    out.sort(function (a, b) { return b.score - a.score || a.m.name.localeCompare(b.m.name); });
+    return out;
+  }
+
+  /** Turn a module on/off, or run it if it is an action. */
+  function activate(m) {
+    if (m.kind === 'action') M.run(m.id); else M.toggle(m.id);
   }
 
   function updateCounts() {
     var all = M.list();
-    ['All', 'Favorites', 'Recent'].concat(CATEGORIES).forEach(function (c) {
+    ['All', 'Favorites', 'Recent'].concat(categoryList()).forEach(function (c) {
       var list = c === 'All' ? all : c === 'Favorites' ? all.filter(function (m) { return favs()[m.id]; }) : c === 'Recent' ? recent() : all.filter(function (m) { return m.category === c; });
       var on = list.filter(function (m) { return m.enabled; }).length;
       var el = navEls[c] && navEls[c].querySelector('.cnt');
@@ -426,39 +539,87 @@
 
   function render() {
     if (!root) return;
+    syncNav();
     updateCounts();
     if (!state.open) return;
-    if (state.page === 'Settings') return renderSettings();
-    if (state.page === 'Keybinds') return renderKeybinds();
-    titleEl.textContent = state.query ? 'Search' : state.page;
-    var list = modsFor(state.query ? 'All' : state.page);
+    if (!state.query) {
+      if (state.page === 'Settings') return renderSettings();
+      if (state.page === 'Keybinds') return renderKeybinds();
+    }
+    var gridTop = gridEl.scrollTop;
+    gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
+    if (bodyEl.firstChild !== gridEl) bodyEl.replaceChild(gridEl, bodyEl.firstChild);
+    gridEl.textContent = '';
+    if (state.query) renderSearch();
+    else if (state.page === 'Home') renderHome();
+    else renderPage();
+    gridEl.scrollTop = gridTop;
+    renderDetail();
+  }
+
+  function addExtras(page) {
+    (extras[page] || []).forEach(function (fn) {
+      var box = h('div', { class: 'extra-wide' });
+      try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
+      gridEl.appendChild(box);
+    });
+  }
+  function section(title, note) {
+    gridEl.appendChild(h('div', { class: 'gsec' }, [title, note ? h('span', { text: note }) : null]));
+  }
+
+  function renderSearch() {
+    titleEl.textContent = 'Search';
+    var res = searchMods(state.query);
+    subEl.textContent = '  ' + res.length + ' result' + (res.length === 1 ? '' : 's') + (res.length ? ' · Enter toggles the first' : '');
+    if (!res.length) gridEl.appendChild(h('div', { class: 'empty', html: 'Nothing matches “' + escapeHtml(state.query) + '”.' }));
+    res.forEach(function (r) { gridEl.appendChild(card(r.m, { showCat: true, hit: r.hit })); });
+  }
+
+  function renderHome() {
+    titleEl.textContent = 'Home';
+    var all = M.list(), on = all.filter(function (m) { return m.enabled; });
+    subEl.textContent = '  ' + on.length + ' of ' + all.length + ' modules on';
+    if (on.length) {
+      subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + on.length + ' off', onclick: function () { M.disableAll(); M.notify('Panic', 'All modules turned off', 'off'); render(); } }));
+    }
+    addExtras('Home');
+    var keep = function (m) { return m && !(state.enabledOnly && !m.enabled); };
+    section('Quick start');
+    STARTER.map(function (id) { return M.get(id); }).filter(keep).forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+    STARTER_PAGES.forEach(function (p) {
+      if (categoryList().indexOf(p[0]) === -1) return;
+      gridEl.appendChild(pageCard(p[0], p[1]));
+    });
+    var f = modsFor('Favorites');
+    section('Favorites', f.length ? '' : 'Click ☆ on any module to pin it here.');
+    f.forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+    var r = modsFor('Recent').slice(0, 8);
+    section('Recent', r.length ? '' : 'Modules you turn on or run show up here.');
+    r.forEach(function (m) { gridEl.appendChild(card(m, { showCat: true })); });
+  }
+
+  function renderPage() {
+    titleEl.textContent = state.page === 'All' ? 'All modules' : state.page;
+    var list = modsFor(state.page);
     subEl.textContent = '  ' + list.length + ' module' + (list.length === 1 ? '' : 's');
     var onHere = list.filter(function (m) { return m.enabled; });
-    if (onHere.length && !state.query) {
+    if (onHere.length) {
       subEl.appendChild(h('button', { class: 'chip', style: 'margin-left:10px;padding:2px 9px;font-size:11px', text: 'Turn all ' + onHere.length + ' off', onclick: function () { onHere.forEach(function (m) { M.disable(m.id, { silent: true }); }); M.notify(state.page, 'Turned ' + onHere.length + ' off', 'off'); render(); } }));
     }
-    gridEl.className = 'grid' + (cfg('cardStyle') === 'list' ? ' list' : '');
-    bodyEl.firstChild !== gridEl && bodyEl.replaceChild(gridEl, bodyEl.firstChild);
-    gridEl.textContent = '';
-    if (!state.query && extras[state.page]) {
-      extras[state.page].forEach(function (fn) {
-        var box = h('div', { class: 'extra-wide' });
-        try { fn(box, ui); } catch (e) { console.error('[OvO Client] page panel failed', e); }
-        gridEl.appendChild(box);
-      });
-    }
-    if (!list.length) {
-      var emptyText = state.query ? 'No modules match “' + escapeHtml(state.query) + '”.' : state.enabledOnly ? 'Nothing enabled here yet.' :
+    addExtras(state.page);
+    if (!list.length && !(extras[state.page] && extras[state.page].length)) {
+      var emptyText = state.enabledOnly ? 'Nothing enabled here yet.' :
         state.page === 'Favorites' ? 'No favorites yet.<br>Click the ☆ on any module to pin it here.' : state.page === 'Recent' ? 'Modules you turn on or run show up here.' : 'No modules in this category.';
       gridEl.appendChild(h('div', { class: 'empty', html: emptyText }));
     }
-    list.forEach(function (m) { gridEl.appendChild(card(m)); });
-    renderDetail();
+    list.forEach(function (m) { gridEl.appendChild(card(m, { showCat: state.page === 'All' || state.page === 'Favorites' || state.page === 'Recent' })); });
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
-  function card(m) {
+  function card(m, opt) {
+    opt = opt || {};
     var c = h('div', { class: 'card' + (m.enabled ? ' en' : '') + (state.selected === m.id ? ' sel' : ''), tabindex: '0', 'data-id': m.id });
     var control;
     if (m.kind === 'action') {
@@ -470,20 +631,32 @@
     var star = h('button', { class: 'star' + (favs()[m.id] ? ' on' : ''), title: favs()[m.id] ? 'Remove from favorites' : 'Add to favorites', text: favs()[m.id] ? '★' : '☆',
       onclick: function (e) { e.stopPropagation(); toggleFav(m.id); } });
     c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: m.name }), star, control]));
-    c.appendChild(h('div', { class: 'ds', text: m.description }));
+    c.appendChild(h('div', { class: 'ds', text: m.description, title: m.description }));
     var ft = h('div', { class: 'ft' });
     if (m.keybind) ft.appendChild(h('span', { class: 'kbd', text: keyName(m.keybind) + (m.bindMode === 'hold' ? ' (hold)' : '') }));
-    if (m.kind === 'action') ft.appendChild(h('span', { class: 'tag act', text: 'Action' }));
-    var nset = Object.keys(m.settings).length;
-    if (nset) ft.appendChild(h('span', { class: 'tag', text: nset + ' setting' + (nset > 1 ? 's' : '') }));
-    if (state.page === 'All' || state.query) ft.appendChild(h('span', { class: 'tag', style: 'margin-left:auto', text: m.category }));
+    if (opt.hit) ft.appendChild(h('span', { class: 'match', text: '⚙ ' + opt.hit }));
+    else if (opt.showCat) ft.appendChild(h('span', { class: 'tag', text: m.category }));
+    if (Object.keys(m.settings).length) {
+      ft.appendChild(h('button', { class: 'gear', html: icon('Settings', 15), title: 'Settings', 'aria-label': m.name + ' settings', onclick: function (e) { e.stopPropagation(); select(m.id, true); } }));
+    }
     c.appendChild(ft);
     if (m.error) c.appendChild(h('div', { class: 'err', text: '⚠ ' + m.error }));
     c.addEventListener('click', function () { select(m.id); });
     c.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') select(m.id);
-      if (e.key === ' ') { e.preventDefault(); M.toggle(m.id); }
+      if (e.key === ' ') { e.preventDefault(); activate(m); }
     });
+    return c;
+  }
+
+  /** A card that opens a page (e.g. Skins) instead of a module. */
+  function pageCard(page, desc) {
+    var c = h('div', { class: 'card link', tabindex: '0' });
+    c.appendChild(h('div', { class: 'hd' }, [h('div', { class: 'nm', text: page }), h('button', { class: 'run', text: 'Open', onclick: function (e) { e.stopPropagation(); go(page); } })]));
+    c.appendChild(h('div', { class: 'ds', text: desc }));
+    c.appendChild(h('div', { class: 'ft' }, [h('span', { class: 'tag', text: 'Page' })]));
+    c.addEventListener('click', function () { go(page); });
+    c.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(page); });
     return c;
   }
 
@@ -492,21 +665,23 @@
     M._save(); render();
   }
 
-  function select(id) {
-    state.selected = state.selected === id ? null : id;
+  function select(id, open) {
+    state.selected = state.selected === id && !open ? null : id;
     render();
   }
 
   function renderDetail() {
-    detailEl.textContent = '';
     var m = state.selected && M.get(state.selected);
-    bodyEl.classList.toggle('detail', !!m);
-    if (!m) return;
+    detailEl.classList.toggle('open', !!m);
+    if (!m) return; // keep the old content so the panel can slide out
+    var top = detailEl.getAttribute('data-id') === m.id ? detailEl.scrollTop : 0;
+    detailEl.setAttribute('data-id', m.id);
+    detailEl.textContent = '';
     var dp = h('div', { class: 'dp' });
     var ctrl = m.kind === 'action'
       ? h('button', { class: 'run', text: 'Run', onclick: function () { M.run(m.id); } })
       : h('button', { class: 'sw' + (m.enabled ? ' on' : ''), role: 'switch', 'aria-checked': m.enabled ? 'true' : 'false', onclick: function () { M.toggle(m.id); } });
-    var closeX = h('button', { class: 'iconbtn', title: 'Close panel', style: 'width:28px;height:28px', onclick: function () { state.selected = null; render(); } });
+    var closeX = h('button', { class: 'iconbtn', title: 'Close panel (Esc)', style: 'width:28px;height:28px', onclick: function () { state.selected = null; render(); } });
     closeX.innerHTML = icon('Close', 14);
     dp.appendChild(h('div', { class: 'dp-hd' }, [
       h('div', { style: 'flex:1;min-width:0' }, [h('h3', { text: m.name }), h('p', { text: m.description })]),
@@ -518,7 +693,7 @@
     // keybind section
     var kb = h('div', { class: 'sect' }, [h('h4', { text: 'Keybind' })]);
     kb.appendChild(h('div', { class: 'row' }, [
-      h('div', { class: 'lb', html: m.kind === 'action' ? 'Run with key' : 'Toggle with key<small>Backspace clears · Esc cancels</small>' }),
+      h('div', { class: 'lb', html: m.kind === 'action' ? 'Run with key<small>Backspace clears · Esc cancels</small>' : 'Toggle with key<small>Backspace clears · Esc cancels</small>' }),
       keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); })
     ]));
     if (m.kind === 'toggle') {
@@ -541,17 +716,19 @@
       });
       orderG.forEach(function (g) {
         var sect = h('div', { class: 'sect' }, [h('h4', { text: g })]);
+        var any = false;
         groups[g].forEach(function (s) {
           if (s.showIf && !M.getSetting(m.id, s.showIf)) return;
-          sect.appendChild(settingRow(m, s));
+          sect.appendChild(settingRow(m, s)); any = true;
         });
-        dp.appendChild(sect);
+        if (any) dp.appendChild(sect);
       });
       dp.appendChild(h('div', { class: 'btns' }, [
-        h('button', { class: 'btn', text: 'Reset settings', onclick: function () { M.resetSettings(m.id); render(); } })
+        h('button', { class: 'btn', text: 'Reset all settings', onclick: function () { M.resetSettings(m.id); render(); } })
       ]));
     }
     detailEl.appendChild(dp);
+    detailEl.scrollTop = top;
   }
 
   function seg(values, current, onPick, labels) {
@@ -590,51 +767,70 @@
     return b;
   }
 
+  function sameValue(a, b) {
+    if (typeof b === 'number') return Number(a) === b;
+    if (typeof b === 'string' && typeof a === 'string') return a.toLowerCase() === b.toLowerCase();
+    return a === b || String(a) === String(b);
+  }
+
+  /** ↺ button: puts one setting back to its default. Bright only when changed. */
+  function resetButton(m, s, v) {
+    var b = h('button', { class: 'rst', text: '↺', title: 'Reset to default (' + (s.type === 'slider' || s.type === 'number' ? fmt(s.default, s) : s.type === 'key' ? keyName(s.default) : String(s.default)) + ')',
+      'aria-label': 'Reset ' + s.label, onclick: function (e) {
+        e.stopPropagation();
+        M.setSetting(m.id, s.key, s.default); // tells the module
+        // Forget the saved value so a future default change applies.
+        var saved = store.settings[m.id];
+        if (saved) { delete saved[s.key]; if (!Object.keys(saved).length) delete store.settings[m.id]; M._save(); }
+        render();
+      } });
+    b.sync = function (val) { b.classList.toggle('dirty', !sameValue(val, s.default)); };
+    b.sync(v);
+    return b;
+  }
+
   function settingRow(m, s) {
     var v = M.getSetting(m.id, s.key);
-    var set = function (val) { M.setSetting(m.id, s.key, val); };
-    var lb = h('div', { class: 'lb', text: s.label });
-    if (s.description) lb.appendChild(h('small', { text: s.description }));
+    var canReset = s.type !== 'button' && s.default !== undefined;
+    var rst = canReset ? resetButton(m, s, v) : null;
+    var set = function (val) { M.setSetting(m.id, s.key, val); if (rst) rst.sync(M.getSetting(m.id, s.key)); };
+    var help = function () { return s.description ? h('span', { class: 'help', text: s.description, title: s.description }) : null; };
+    var lb = h('div', { class: 'lb' }, [h('span', { text: s.label }), help()]);
+    var row = function (control) { return h('div', { class: 'row' }, [lb, control, rst]); };
     switch (s.type) {
       case 'toggle':
-        return h('div', { class: 'row' }, [lb, h('button', { class: 'sw' + (v ? ' on' : ''), role: 'switch', 'aria-checked': v ? 'true' : 'false', onclick: function () { set(!v); render(); } })]);
+        return row(h('button', { class: 'sw' + (v ? ' on' : ''), role: 'switch', 'aria-checked': v ? 'true' : 'false', 'aria-label': s.label, onclick: function () { set(!v); render(); } }));
       case 'slider':
       case 'number': {
         if (s.type === 'number' && (typeof s.min !== 'number' || typeof s.max !== 'number')) {
-          return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'number', value: v, step: s.step || 'any', onchange: function (e) { set(e.target.value); } })]);
+          return row(h('div', { class: 'color' }, [h('input', { class: 'inp', style: 'width:110px', type: 'number', value: v, step: s.step || 'any', onchange: function (e) { set(e.target.value); } }), s.unit ? h('span', { class: 'unit', text: s.unit }) : null]));
         }
         var valEl = h('span', { class: 'val', text: fmt(v, s) });
-        var r = h('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: v });
+        var r = h('input', { type: 'range', min: s.min, max: s.max, step: s.step || 1, value: v, 'aria-label': s.label });
         var pct = function (x) { r.style.setProperty('--p', ((x - s.min) / (s.max - s.min) * 100) + '%'); };
         pct(v);
         r.addEventListener('input', function () { pct(Number(r.value)); valEl.textContent = fmt(Number(r.value), s); set(r.value); });
-        var top = h('div', { class: 'top2' }, [h('span', { text: s.label }), valEl]);
-        var col = h('div', { class: 'col' }, [top, r]);
-        if (s.description) col.appendChild(h('div', { class: 'hint', text: s.description }));
-        return col;
+        return h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { class: 'grow', text: s.label }), valEl, rst]), r, help()]);
       }
       case 'select': {
         var opts = s.options.map(function (o) { return typeof o === 'object' ? o : { value: o, label: o }; });
         if (opts.length <= 4) {
-          var col2 = h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { text: s.label })]), seg(opts, v, function (val) { set(val); render(); })]);
-          if (s.description) col2.appendChild(h('div', { class: 'hint', text: s.description }));
-          return col2;
+          return h('div', { class: 'col' }, [h('div', { class: 'top2' }, [h('span', { class: 'grow', text: s.label }), rst]), seg(opts, v, function (val) { set(val); render(); }), help()]);
         }
-        var sel = h('select', { class: 'inp', onchange: function (e) { set(e.target.value); } }, opts.map(function (o) {
+        return row(h('select', { class: 'inp', onchange: function (e) { set(e.target.value); } }, opts.map(function (o) {
           return h('option', { value: o.value, selected: String(o.value) === String(v), text: o.label });
-        }));
-        return h('div', { class: 'row' }, [lb, sel]);
+        })));
       }
       case 'color': {
         var code = h('code', { text: v });
-        return h('div', { class: 'row' }, [lb, h('div', { class: 'color' }, [code, h('input', { type: 'color', value: v || '#ffffff', oninput: function (e) { code.textContent = e.target.value; set(e.target.value); } })])]);
+        return row(h('div', { class: 'color' }, [code, h('input', { type: 'color', value: v || '#ffffff', 'aria-label': s.label, oninput: function (e) { code.textContent = e.target.value; set(e.target.value); } })]));
       }
       case 'key':
-        return h('div', { class: 'row' }, [lb, keyButton(v, set)]);
+        return row(keyButton(v, set));
       case 'button':
-        return h('div', { class: 'row' }, [lb, h('button', { class: 'btn', text: s.default || 'Run', onclick: function () { M.clickSettingButton(m.id, s.key); render(); } })]);
+        return row(h('button', { class: 'btn', text: s.default || 'Run', onclick: function () { M.clickSettingButton(m.id, s.key); render(); } }));
       default:
-        return h('div', { class: 'row' }, [lb, h('input', { class: 'inp', type: 'text', value: v == null ? '' : v, onchange: function (e) { set(e.target.value); } })]);
+        return row(h('input', { class: 'inp', type: 'text', value: v == null ? '' : v, 'aria-label': s.label, onchange: function (e) { set(e.target.value); } }));
     }
   }
 
@@ -657,8 +853,7 @@
     all.forEach(function (m) { if (m.keybind) count[m.keybind] = (count[m.keybind] || 0) + 1; });
     var conflicts = Object.keys(count).filter(function (k) { return count[k] > 1; });
     subEl.textContent = '  ' + all.filter(function (m) { return m.keybind; }).length + ' keys bound' + (conflicts.length ? ' · ' + conflicts.length + ' clash' + (conflicts.length > 1 ? 'es' : '') : '');
-    bodyEl.classList.remove('detail');
-    detailEl.textContent = '';
+    detailEl.classList.remove('open');
     var page = h('div', { class: 'page', style: 'grid-template-columns:1fr' });
     var q = h('input', { class: 'inp', style: 'width:220px', placeholder: 'Filter…', value: kbState.q, oninput: function (e) { kbState.q = e.target.value.toLowerCase(); renderKeybinds(); var again = bodyEl.querySelector('input.inp'); if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); } } });
     page.appendChild(h('div', { class: 'sect' }, [
@@ -673,7 +868,7 @@
       ])
     ]));
     var table = h('div', { class: 'kbtable' });
-    CATEGORIES.forEach(function (cat) {
+    categoryList().forEach(function (cat) {
       var rows = all.filter(function (m) {
         return m.category === cat && (!kbState.boundOnly || m.keybind) && (!kbState.q || (m.name + ' ' + keyName(m.keybind)).toLowerCase().indexOf(kbState.q) !== -1);
       });
@@ -710,8 +905,7 @@
   function renderSettings() {
     titleEl.textContent = 'Client Settings';
     subEl.textContent = '';
-    bodyEl.classList.remove('detail');
-    detailEl.textContent = '';
+    detailEl.classList.remove('open');
     var page = h('div', { class: 'page' });
 
     function cRow(label, desc, control) {
@@ -831,6 +1025,13 @@
       plist
     ]));
 
+    // Panels other files add to Client Settings (e.g. the home screen toggle).
+    (extras.Settings || []).forEach(function (fn) {
+      var box = h('div', { class: 'sect' });
+      try { fn(box, ui); } catch (e) { console.error('[OvO Client] settings panel failed', e); }
+      page.appendChild(box);
+    });
+
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: "What's new in " + M.version }),
       h('div', { class: 'hint', html: CHANGELOG.map(function (l) { return '• ' + escapeHtml(l); }).join('<br>') })
@@ -888,7 +1089,9 @@
       setOpen(!state.open);
     } else if (e.code === 'Escape' && state.open) {
       e.stopPropagation();
-      if (state.selected) { state.selected = null; render(); } else setOpen(false);
+      if (state.selected) { state.selected = null; render(); }
+      else if (state.query) { searchInput.value = ''; state.query = ''; render(); }
+      else setOpen(false);
     } else if (state.open && (e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
       e.preventDefault(); searchInput.focus(); searchInput.select();
     }
@@ -910,7 +1113,14 @@
   M.on('notify', function (n) { toast(n.title, n.text, n.kind); });
 
   var ui = { h: h, icon: icon, keyName: keyName, seg: seg, keyButton: keyButton, toast: toast, render: function () { queueRender(); }, escape: escapeHtml };
-  M.client = { open: function () { setOpen(true); }, close: function () { setOpen(false); }, render: render, toast: toast, go: go, addExtra: addExtra, ui: ui };
+  M.client = {
+    open: function () { setOpen(true); },
+    close: function () { setOpen(false); },
+    /** Open the menu on a page: 'Home', a category ('Skins', 'Maps', 'Items', 'Multiplayer'…), 'All', 'Favorites', 'Recent', 'Keybinds' or 'Settings'. */
+    openPage: function (page) { setOpen(true, page || 'Home'); },
+    isOpen: function () { return state.open; },
+    render: render, toast: toast, go: go, addExtra: addExtra, ui: ui
+  };
   setTimeout(function () {
     if (store.client.lastVersion !== M.version) {
       var first = !store.client.lastVersion;
