@@ -57,6 +57,7 @@
   }
 
   var CHANGELOG = [
+    'Only Up maps upgraded: coins, a start sign and the real flag on all 4; Floating Isles and Chaos Tower now have moving blocks and jump boosts (every jump re-tested by a bot).',
     'New OvO home screen in the OvO Client style: Play, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods, Settings.',
     'Multiplayer: create a room, share the code, see friends live, race with a countdown, chat, and knock each other around with items.',
     '40 items (guns, explosives, jetpack, portal gun, block placer, sword...). Hotbar: mouse wheel or Z/X to switch, click or E to use.',

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+- **Only Up maps upgraded** to the new map parts:
+  - All 4 maps have coins (in place of gems), a start sign and the real finish flag.
+  - **Floating Isles** now has 3 moving blocks and 2 jump boosts.
+  - **Chaos Tower** now has 4 moving blocks and 3 jump boosts.
+- A bot played all 4 maps in the real game, from the start to the flag, and landed every jump: Sky Stairs 39/39, Spike Spire 54/54, Floating Isles 67/67, Chaos Tower 83/83.
+
 ## 0.4.0
 - **New OvO home screen** in the OvO Client style. The buttons are Play / Continue, Levels, Skins, Maps, Map Editor, Multiplayer, Items, Mods and Settings. You can turn it off with the *Home Screen* module.
 - **Multiplayer** works on every version:
