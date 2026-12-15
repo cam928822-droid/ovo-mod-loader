@@ -173,3 +173,24 @@ OvOMods.register({
   onDisable(ctx) { const p = ctx.ovo.platform(); if (p) ctx.ovo.unset(p, 'maxspeed'); }
 });
 ```
+
+### More engine helpers
+
+| | |
+|---|---|
+| `ovo.spawn(tex, x, y, w, h, angle)` | Create a real game object (`'solid'`, `'jumpthrough'`, `'spike'`, `'coin'`, `'jumpboost'`…). It disappears when the level restarts. `ovo.destroy(inst)` removes one. |
+| `ovo.inSolid(inst)` / `ovo.solidAt(inst, x, y)` / `ovo.overlap(a, b)` / `ovo.touching('spikes')` | Collision tests. |
+| `ovo.saveState()` / `ovo.loadState(s)` | Snapshot and restore the player's position, speed and physics. |
+| `ovo.fakeKey('ArrowRight', true)` / `ovo.blockKeys(filter)` | Press keys for the player (the game sees them), or stop real keys from reaching the game. |
+
+## Effects toolkit: `OvOMods.fx`
+
+| | |
+|---|---|
+| `fx.burst(x, y, opts)` / `fx.burstAtPlayer(opts)` | Particles in game coordinates. `opts`: `count`, `speed`, `angle`, `spread`, `life`, `size`, `color` (or `colors`, or `'rainbow'`), `gravity`, `shape` (`dot`, `square`, `star`, `text`), `screen: true` for screen coordinates. |
+| `fx.text(str, x, y)` / `fx.textAtPlayer(str)` | Floating text. |
+| `fx.sfx.jump()`, `.land()`, `.coin()`, `.death()`, `.win()`, `.boom()`, `.blip()` / `fx.tone(freq, seconds, wave)` | Synthesized sound effects (no files needed). |
+| `fx.shake(amount)` | Screen shake. |
+| `fx.graph(parent, w, h)` | A tiny line graph for HUD modules. |
+
+Extra events: `playerJump`, `playerLand (fallSpeed)`, `coinCollected`.

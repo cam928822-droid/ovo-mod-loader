@@ -1,12 +1,13 @@
 # OvO Mod Loader + OvO Client
 
-A full mod client for OvO with **65 modules**, a polished in-game GUI, keybinds for everything, and a launcher for the versions you have.
+A full mod client for OvO with **172 modules**, **4 Only Up–style climbing maps**, a polished in-game GUI, keybinds for everything, and a launcher for the versions you have.
 
 Press <kbd>`</kbd> in game to open the **OvO Client** menu.
 
 - **Modern GUI**: category sidebar, searchable module cards, a settings panel for every module, themes (accent colors, blur, size), toasts, and a drag-and-drop HUD editor.
 - **Keybinds**: bind any module to a key, in **Toggle** or **Hold** mode.
-- **65 modules** in 6 categories (full list below).
+- **172 modules** in 11 categories (full list below), including a whole **Glitch Lab** for finding and testing glitches.
+- **4 Only Up maps**: climbing towers built right inside OvO, with a height meter, checkpoints, gems and best times.
 - **Hides the host site's own mod menu**, so you only see this one (you can turn that off in Client Settings).
 - **Saved settings and configs**: everything is remembered. You can also export or import your whole setup as text.
 - **Mod API**: write your own modules in one small JavaScript file. See [docs/WRITING-MODS.md](docs/WRITING-MODS.md).
@@ -31,8 +32,26 @@ It runs on the sites listed in `userscript/matches.json`. To add a site, put its
 | **Render** (11) | Tracers, ESP Labels, Flag Compass, Trail, Velocity Arrow, Grid, Color Filter, Rainbow Mode, Mirror Mode, CRT Effect, Hide Level Titles |
 | **HUD** (10) | Speedrun Timer (PBs + splits), Keystrokes, FPS, Speed & Position, Module List, Watermark, Level Info, Death Counter, Session Stats, Clock |
 | **Misc** (6) | Panic Button, Freeze Game, Fullscreen, Tab Title, Hide Cursor, Focus Mode |
+| **Glitch Lab** (34) | Frame Advance, Fixed Timestep, Lag Spikes, Frame Counter, Data Logger (CSV), Input Timeline, Frame-Perfect Checker, Physics Inspector, Jump Meter, Speed Graph, Height Graph, Save States, Input Recorder (record + replay), PB Ghost, Rewind, Practice Respawn, Set Position, Copy Position, Pixel Nudge, Velocity Injector, Clip Detector, Clip Launcher, Collision Log, Near-Miss Meter, Corner Markers, Contact Sensors, Push-Out Detector, Phase Through Floors, Jump Arc Preview, Landing Predictor, Overlap Highlighter, Level Bounds, Free Camera, Hitbox Resizer |
+| **Fun** (29) | Random Gravity, Earthquake, Trampoline Floors, Moon Mode, Charge Jump, Rocket Boots, Grappling Hook, Wind, Reverse Controls, Sonic Mode, Chaos Teleport, Bouncy Walls, Knockback Spikes, Black Hole, Momentum, Pogo Stick, Ground Slam, Retro Sound Effects, Party Mode, Emoji Trail, Wobble, Spin, Squash & Stretch, Hype Text, Pet Buddy, Commentator, Dramatic Deaths, Name Tag, Cursor Sparkles |
+| **Effects** (21) | Sparkle Trail, Impact Shake, Disco, Victory Fireworks, Confetti, Speed Lines, Motion Blur, Flashlight, Game Boy, Film Noir, Thermal Vision, Vaporwave, Glitchy Screen, Big Head Mode, Aura, Camera Lean, Speed Zoom, Afterimages, Jump Rings, Footstep Dust, Death Flash |
+| **Challenges** (18) | Hardcore Lives, No Jumping, One Way Only, Time Attack, Coin Hunt, Chaos Roulette, The Floor Is Lava, Keep Moving, Jump Limit, Orb Collector, Meteor Shower, Level Randomizer, Marathon, Style Score, Blind Run, Input Delay, Scrambled Keys, Spike Surprise |
+| **Maps** (5) | Only Up: Sky Stairs (easy), Spike Spire (medium), Floating Isles (hard), Chaos Tower (expert), Leave Map |
 
-Default keybinds (all changeable): Noclip `N`, Fly `F`, God Mode `G`, Hitboxes `H`, Dash `Q`, Teleport to Finish `T`, Next/Previous level `]` / `[`, Panic `End`.
+Default keybinds (all changeable): Noclip `N`, Fly `F`, God Mode `G`, Hitboxes `H`, Dash `Q`, Teleport to Finish `T`, Next/Previous level `]` / `[`, Frame Advance `,` (step with `.`), Panic `End`.
+
+### Glitch hunting quick guide
+
+- **Frame Advance** (`,`) freezes the game; tap `.` to move one frame. Hold `.` to crawl.
+- **Save States**: `Shift`+`1`–`9` saves your exact position and speed, `1`–`9` loads it.
+- **Input Recorder**: `F6` records a run, `F7` replays it. Turn on **Fixed Timestep** first so replays match.
+- **Clip Detector**, **Push-Out Detector**, **Contact Sensors** and **Corner Markers** show exactly when and where you hit (or go through) walls.
+- **Lag Spikes** fakes laggy frames. Lag is a classic way to clip through thin walls.
+- **Rewind** (hold `B`) runs time backwards so you can retry a setup instantly.
+
+### Only Up maps
+
+Open the **Maps** category and press **Run** on a map. The tower is built inside Level 1: climb to the 🏆 at the top. Falling sends you back down (that's the point). Checkpoint flags ⚑ save your spot, 💎 gems are optional, and your best time is saved. Every jump is checked against OvO's real jump physics, so every map can be beaten. Use **Leave Map** to go back to the normal level.
 
 Most modules change OvO's Construct 2 engine directly, so they need a page where the game exposes it (the 1.4.x builds do).
 
