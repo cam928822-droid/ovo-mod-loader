@@ -23,52 +23,98 @@
   }
   /** Speed you can build up running across `runup` px. */
   function takeoff(runup) { return Math.min(RUN, Math.sqrt(2 * ACC * Math.max(0, runup))); }
-  /** Furthest gap you can clear while rising `rise` px, after `runup` px of run-up. */
-  function reach(rise, runup) {
-    var disc = JUMP * JUMP - 2 * G * rise;
+  /** Furthest gap you can clear while rising `rise` px, after `runup` px of run-up. vj = launch speed (default: a normal jump). */
+  function reachV(rise, runup, vj) {
+    var disc = vj * vj - 2 * G * rise;
     if (disc <= 0) return 0;
-    return airDist(takeoff(runup), (JUMP + Math.sqrt(disc)) / G) - 34;
+    return airDist(takeoff(runup), (vj + Math.sqrt(disc)) / G) - 34;
   }
+  function reach(rise, runup) { return reachV(rise, runup, JUMP); }
   /** Minimum gap so your head doesn't hit the next solid platform while rising. */
-  function headroom(rise, runup) {
-    var disc = JUMP * JUMP - 2 * G * (rise + 70);
+  function headroomV(rise, runup, vj) {
+    var disc = vj * vj - 2 * G * (rise + 70);
     if (disc <= 0) return 9999;
-    return airDist(takeoff(runup), (JUMP - Math.sqrt(disc)) / G) + 20;
+    return airDist(takeoff(runup), (vj - Math.sqrt(disc)) / G) + 20;
   }
+  function headroom(rise, runup) { return headroomV(rise, runup, JUMP); }
+
+  // Jump boost (measured live in OvO 1.4.5, strength 0.7): launches straight up at 1050 px/s (about 367 px of rise).
+  // The player is launched about 68 px before the far edge of the platform when the boost sits 40 px from that edge.
+  var BOOST_V = 1050, BOOST_LEAD = 68, BOOST_EDGE = 40;
+  var MOVER_W = 96, MOVER_H = 16, MOVER_SPEED = 100, MOVER_PAUSE = 1.6;
 
   /**
    * Builds a route of platforms going up.
    * cfg: steps, seed, rise [min,max], width [min,max], gapFactor [min,max] of max reach,
-   *      spikeChance, midSpikes, thruChance, wander (how far the tower drifts sideways), gemEvery, checkEvery
+   *      spikeChance, midSpikes, thruChance, wander (how far the tower drifts sideways), coinEvery, checkEvery,
+   *      movers (count of shuttle blocks that replace a gap), boosts (count of jump boosts before a big rise),
+   *      boostRise [min,max], sign (start sign text)
+   * Returns {pieces, gems, coins, goal, checkpoints, route}. route is the list of stops the player uses:
+   * {kind:'plat'|'mover', x, y, w, dir (way you arrive), out (way you leave), boost?, thru?}; movers also have x1 (the far end of the path).
    */
-  function generate(cfg) {
-    var r = rng(cfg.seed), pieces = [], route = [], gems = [];
+  function generateOnce(cfg) {
+    var r = rng(cfg.seed), pieces = [], route = [], coins = [];
     var x = -500, y = 0, w = 1000, dir = 1;
     pieces.push({ t: 'solid', x: -500, y: 0, w: 1000, h: 12 });
-    route.push({ x: -500, y: 0, w: 1000, dir: 1 });
+    route.push({ kind: 'plat', x: -500, y: 0, w: 1000, dir: 1, pi: 0 });
+    // Which steps are special: movers and boosts alternate, spread evenly up the tower.
+    var special = {}, seq = [], nM = cfg.movers || 0, nB = cfg.boosts || 0, mi = 0, bi = 0, sk;
+    while (mi < nM || bi < nB) { if (mi < nM) { seq.push('mover'); mi++; } if (bi < nB) { seq.push('boost'); bi++; } }
+    for (sk = 0; sk < seq.length; sk++) special[Math.round(cfg.steps * (sk + 1) / (seq.length + 1))] = seq[sk];
+    function pickGap(maxGap, minHead, thru) {
+      var minGap = thru ? 24 : Math.min(maxGap * 0.85, minHead);
+      var gap = Math.max(minGap, maxGap * (cfg.gapFactor[0] + r() * (cfg.gapFactor[1] - cfg.gapFactor[0])));
+      return Math.max(10, Math.min(gap, maxGap));
+    }
     for (var i = 0; i < cfg.steps; i++) {
+      var kind = special[i];
       var rise = cfg.rise[0] + r() * (cfg.rise[1] - cfg.rise[0]);
       var nw = Math.round(cfg.width[0] + r() * (cfg.width[1] - cfg.width[0]));
       var thru = r() < cfg.thruChance;
-      if (r() < 0.25 || (dir > 0 && x > cfg.wander) || (dir < 0 && x < -cfg.wander)) dir = -dir;
-      var runup = Math.min(w / 2, 400);
-      var maxGap = reach(rise, runup);
-      var minGap = thru ? 24 : Math.min(maxGap * 0.85, headroom(rise, runup));
-      var gap = Math.max(minGap, maxGap * (cfg.gapFactor[0] + r() * (cfg.gapFactor[1] - cfg.gapFactor[0])));
-      gap = Math.max(10, Math.min(gap, maxGap));
-      route[route.length - 1].out = dir;
-      var nx = dir > 0 ? x + w + gap : x - gap - nw;
-      var ny = y - rise;
+      if (special[i + 1] === 'boost') { nw = Math.max(nw, 200); thru = false; } // the platform that will carry a boost
+      if (kind === 'mover') thru = false;
+      if (kind !== 'boost' && (r() < 0.25 || (dir > 0 && x > cfg.wander) || (dir < 0 && x < -cfg.wander))) dir = -dir;
+      var runup = Math.min(w / 2, 400), nx, ny, from = route[route.length - 1];
+      if (kind === 'mover') {
+        // A -> shuttle block (waiting at A's end of its path) ... block rides to the far end ... -> B. Each hop is a normal jump.
+        var D = Math.round(150 + r() * 100), r1 = Math.round(rise * 0.5), r2 = Math.round(rise - r1), mrun = MOVER_W / 2;
+        var g1 = pickGap(reach(r1, runup), headroom(r1, runup), false);
+        var g2 = pickGap(reach(r2, mrun), headroom(r2, mrun), false);
+        var mx0 = dir > 0 ? x + w + g1 : x - g1 - MOVER_W, mx1 = mx0 + dir * D, my = y - r1;
+        nx = dir > 0 ? mx1 + MOVER_W + g2 : mx1 - g2 - nw;
+        ny = my - r2;
+        from.out = dir;
+        route.push({ kind: 'mover', x: mx0, x1: mx1, y: my, w: MOVER_W, dir: dir, out: dir, pi: pieces.length });
+        pieces.push({ t: 'solidmove', x: mx0, y: my, w: MOVER_W, h: MOVER_H, s: MOVER_SPEED, mode: 'bounce', pause: MOVER_PAUSE, path: [{ x: dir * D, y: 0 }] });
+      } else if (kind === 'boost') {
+        rise = (cfg.boostRise || [190, 250])[0] + r() * ((cfg.boostRise || [190, 250])[1] - (cfg.boostRise || [190, 250])[0]);
+        var bRun = Math.min(w - 70, 400);
+        var bGap = pickGap(reachV(rise, bRun, BOOST_V) - BOOST_LEAD, headroomV(rise, bRun, BOOST_V) - BOOST_LEAD, false);
+        var edge = dir > 0 ? x + w : x, bx = edge - dir * BOOST_EDGE;
+        pieces.push({ t: 'jumpboost', x: Math.round(bx), y: y - 16, s: 0.7 });
+        from.boost = { x: Math.round(bx) };
+        from.out = dir;
+        nx = dir > 0 ? x + w + bGap : x - bGap - nw;
+        ny = y - rise;
+      } else {
+        var maxGap = reach(rise, runup);
+        var gap = pickGap(maxGap, headroom(rise, runup), thru);
+        from.out = dir;
+        nx = dir > 0 ? x + w + gap : x - gap - nw;
+        ny = y - rise;
+      }
+      route.push({ kind: 'plat', x: nx, y: ny, w: nw, i: i + 1, dir: dir, thru: thru, pi: pieces.length });
       pieces.push({ t: thru ? 'jumpthrough' : 'solid', x: nx, y: ny, w: nw, h: thru ? 8 : 12 });
-      route.push({ x: nx, y: ny, w: nw, i: i + 1, dir: dir });
-      if (cfg.gemEvery && (i + 1) % cfg.gemEvery === 0) gems.push({ x: nx + nw / 2, y: ny - 110 });
+      if (cfg.coinEvery && (i + 1) % cfg.coinEvery === 0) coins.push({ x: Math.round(nx + nw / 2), y: Math.round(ny - 110) });
       x = nx; y = ny; w = nw;
     }
     // Spikes, placed once we know which way you leave each platform:
     //  - on the far edge only when the route turns back (punishes overshooting, never blocks the takeoff)
     //  - in the middle of wide platforms (hop over it) when midSpikes is on
+    // Never on a boost platform (the boost needs a clear run) and never on a moving block.
     for (var k = 1; k < route.length - 1; k++) {
       var pl = route[k], come = pl.dir, go = pl.out;
+      if (pl.kind !== 'plat' || pl.boost) continue;
       if (go === -come && pl.w >= 80 && r() < cfg.spikeChance) {
         var fx = come > 0 ? pl.x + pl.w - 16 : pl.x + 16;
         pieces.push({ t: 'spike', x: fx, y: pl.y - 16, w: 32, h: 32 });
@@ -76,28 +122,102 @@
         pieces.push({ t: 'spike', x: pl.x + pl.w / 2, y: pl.y - 16, w: 32, h: 32 });
       }
     }
+    if (cfg.sign) pieces.push({ t: 'sign', x: -210, y: -175, w: 420, h: 40, text: cfg.sign, size: 2 });
     var top = route[route.length - 1];
     var checkpoints = route.filter(function (r) { return r.i && cfg.checkEvery && r.i % cfg.checkEvery === 0; }).map(function (r) { return { x: r.x, y: r.y, w: r.w }; });
-    return { pieces: pieces, gems: gems, goal: { x: top.x + top.w / 2, y: top.y - 60 }, checkpoints: checkpoints };
+    return { pieces: pieces, gems: [], coins: coins, goal: { x: top.x + top.w / 2, y: top.y - 60 }, checkpoints: checkpoints, route: route };
+  }
+
+  /**
+   * Static physics check of a route: every jump (from where you stand to the next stop) must be within reach and
+   * leave headroom. Movers are checked at the end of their path nearest the jump (they wait there). Boosted jumps
+   * use the measured boost launch. Also checks that no moving block sweeps through another piece.
+   * Returns {jumps, passed, fails:[text]}.
+   */
+  function verify(def) {
+    var route = def.route || [], fails = [], jumps = 0, passed = 0;
+    for (var i = 0; i + 1 < route.length; i++) {
+      var a = route[i], b = route[i + 1], d = a.out, name = 'jump ' + i + ' (' + a.kind + '->' + b.kind + ')';
+      var ax = a.kind === 'mover' ? a.x1 : a.x, bx = b.x;
+      var gap = d > 0 ? bx - (ax + a.w) : ax - (bx + b.w), rise = a.y - b.y;
+      var vj = a.boost ? BOOST_V : JUMP, lead = a.boost ? BOOST_LEAD : 0;
+      var runup = a.kind === 'mover' ? a.w / 2 : Math.min(a.boost ? a.w - 70 : a.w / 2, 400);
+      var maxGap = reachV(rise, runup, vj) - lead, minGap = b.thru ? 0 : Math.min(maxGap * 0.85, headroomV(rise, runup, vj) - lead), ok = true;
+      jumps++;
+      if (!(gap <= maxGap + 0.5)) { ok = false; fails.push(name + ': gap ' + gap.toFixed(1) + ' > reach ' + maxGap.toFixed(1)); }
+      if (!(gap >= minGap - 0.5)) { ok = false; fails.push(name + ': gap ' + gap.toFixed(1) + ' < headroom ' + minGap.toFixed(1)); }
+      if (gap < 4 || rise <= 0) { ok = false; fails.push(name + ': bad geometry gap ' + gap.toFixed(1) + ' rise ' + rise.toFixed(1)); }
+      if (a.boost && (rise > 280 || a.w < 200)) { ok = false; fails.push(name + ': boost rise/width out of range'); }
+      if (ok) passed++;
+    }
+    // a boosted jump rises ~367 px: its whole arc (full speed and slower) must not hit the underside of any solid
+    route.forEach(function (a, ai) {
+      if (!a.boost || ai + 1 >= route.length) return;
+      var b = route[ai + 1], d = a.out, x0 = a.boost.x - d * 28;
+      [330, 220].forEach(function (vx) {
+        for (var t = 0.02, vy = 0; t < 3; t += 0.01) {
+          vy = -BOOST_V + G * t;
+          var px = x0 + d * vx * t, feet = a.y - BOOST_V * t + 0.5 * G * t * t, desc = vy > 0;
+          if (desc && feet >= b.y) break;
+          for (var q = 0; q < (def.pieces || []).length; q++) {
+            var pc = def.pieces[q];
+            if (q === a.pi || (desc && q === b.pi) || (pc.t !== 'solid' && pc.t !== 'solidmove')) continue;
+            var x1 = pc.x, x2 = pc.x + pc.w;
+            if (pc.t === 'solidmove' && pc.path && pc.path[0]) { x1 = Math.min(x1, x1 + pc.path[0].x); x2 = Math.max(pc.x + pc.w, pc.x + pc.w + pc.path[0].x); }
+            if (px + 9 > x1 && px - 9 < x2 && feet > pc.y && feet - 64 < pc.y + pc.h) { fails.push('boost arc ' + ai + ' (vx ' + vx + ') hits ' + pc.t + ' at ' + Math.round(pc.x) + ',' + Math.round(pc.y)); t = 99; break; }
+          }
+        }
+      });
+    });
+    // moving blocks must not sweep through other pieces
+    function rect(pc) {
+      if (pc.t === 'spike' || pc.t === 'jumpboost') return { x1: pc.x - 16, y1: pc.y - 16, x2: pc.x + 16, y2: pc.y + 16 };
+      return { x1: pc.x, y1: pc.y, x2: pc.x + (pc.w || 32), y2: pc.y + (pc.h || 32) };
+    }
+    (def.pieces || []).forEach(function (m) {
+      if (m.t !== 'solidmove') return;
+      var off = m.path && m.path[0] ? m.path[0].x : 0;
+      var sw = { x1: Math.min(m.x, m.x + off), x2: Math.max(m.x, m.x + off) + m.w, y1: m.y - 4, y2: m.y + m.h + 4 };
+      (def.pieces || []).forEach(function (q) {
+        if (q === m || q.t === 'sign' || q.t === 'popup') return;
+        var bb = rect(q);
+        if (bb.x1 < sw.x2 && bb.x2 > sw.x1 && bb.y1 < sw.y2 && bb.y2 > sw.y1) fails.push('mover at ' + m.x + ',' + m.y + ' sweeps through ' + q.t + ' at ' + q.x + ',' + q.y);
+      });
+    });
+    return { jumps: jumps, passed: passed, fails: fails };
+  }
+
+
+  /** Builds a route, retrying with a nearby seed until the static check (jumps, boost arcs, mover sweeps) passes. */
+  function generate(cfg) {
+    var d, v, c = {}, k;
+    for (var attempt = 0; attempt < 80; attempt++) {
+      for (k in cfg) c[k] = cfg[k];
+      c.seed = cfg.seed + attempt * 7919;
+      d = generateOnce(c);
+      v = verify({ route: d.route, pieces: d.pieces });
+      if (!v.fails.length) { d.attempt = attempt; return d; }
+    }
+    throw new Error('Only Up generator: no valid route for seed ' + cfg.seed + ' (' + v.fails[0] + ')');
   }
 
   var MAPS = {
     'map-sky-stairs': { name: 'Only Up: Sky Stairs', diff: 'Easy', color: '#3ee08f',
       desc: 'A gentle zig-zag staircase into the clouds. Wide platforms, no spikes.',
-      cfg: { seed: 1101, steps: 40, rise: [70, 95], width: [150, 230], gapFactor: [0.3, 0.55], spikeChance: 0, midSpikes: false, thruChance: 0.35, wander: 500, gemEvery: 5, checkEvery: 10 } },
+      cfg: { seed: 1101, steps: 40, rise: [70, 95], width: [150, 230], gapFactor: [0.3, 0.55], spikeChance: 0, midSpikes: false, thruChance: 0.35, wander: 500, coinEvery: 5, sign: 'SKY STAIRS', checkEvery: 10 } },
     'map-spike-spire': { name: 'Only Up: Spike Spire', diff: 'Medium', color: '#ffd166',
       desc: 'Narrower ledges with spikes guarding the edges. Watch your landings.',
-      cfg: { seed: 2207, steps: 55, rise: [80, 108], width: [90, 210], gapFactor: [0.45, 0.7], spikeChance: 0.6, midSpikes: false, thruChance: 0.2, wander: 650, gemEvery: 6, checkEvery: 12 } },
+      cfg: { seed: 2207, steps: 55, rise: [80, 108], width: [90, 210], gapFactor: [0.45, 0.7], spikeChance: 0.6, midSpikes: false, thruChance: 0.2, wander: 650, coinEvery: 6, sign: 'SPIKE SPIRE', checkEvery: 12 } },
     'map-floating-isles': { name: 'Only Up: Floating Isles', diff: 'Hard', color: '#ff9f43',
-      desc: 'Tiny floating islands with big gaps between them. One slip and you fall a long way.',
-      cfg: { seed: 3313, steps: 65, rise: [85, 115], width: [48, 120], gapFactor: [0.58, 0.8], spikeChance: 0.5, midSpikes: false, thruChance: 0.3, wander: 800, gemEvery: 8, checkEvery: 15 } },
+      desc: 'Tiny floating islands with big gaps, moving blocks to ride and jump boosts to launch you. One slip and you fall a long way.',
+      cfg: { seed: 3313, steps: 65, rise: [85, 115], width: [48, 120], gapFactor: [0.58, 0.8], spikeChance: 0.5, midSpikes: false, thruChance: 0.3, wander: 800, coinEvery: 8, movers: 3, boosts: 2, sign: 'FLOATING ISLES', checkEvery: 15 } },
     'map-chaos-tower': { name: 'Only Up: Chaos Tower', diff: 'Expert', color: '#ff4d6d',
-      desc: 'Pixel-tight jumps, near-max heights and spike traps. Only for the best.',
-      cfg: { seed: 4421, steps: 80, rise: [92, 118], width: [40, 240], gapFactor: [0.68, 0.88], spikeChance: 0.6, midSpikes: true, thruChance: 0.15, wander: 900, gemEvery: 10, checkEvery: 20 } }
+      desc: 'Pixel-tight jumps, near-max heights, spike traps, moving blocks and big jump boosts. Only for the best.',
+      cfg: { seed: 4421, steps: 80, rise: [92, 118], width: [40, 240], gapFactor: [0.68, 0.88], spikeChance: 0.6, midSpikes: true, thruChance: 0.15, wander: 900, coinEvery: 10, movers: 4, boosts: 3, sign: 'CHAOS TOWER', checkEvery: 20 } }
   };
   Object.keys(MAPS).forEach(function (id) {
     var m = MAPS[id], d = generate(m.cfg);
-    m.id = id; m.pieces = d.pieces; m.gems = d.gems; m.goal = d.goal; m.checkpoints = d.checkpoints;
+    m.id = id; m.pieces = d.pieces; m.gems = d.gems; m.coins = d.coins; m.route = d.route; m.goal = d.goal; m.checkpoints = d.checkpoints;
   });
 
   // --- map helpers ------------------------------------------------------------------
@@ -531,7 +651,7 @@
 
   // --- public API (used by the Maps page and the editor) ----------------------------
   M.maps = {
-    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds, parts: M.mapParts,
+    HOST: HOST, builtins: MAPS, verify: verify, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds, parts: M.mapParts,
     active: function () { return active; },
     library: lib,
     save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
@@ -557,7 +677,7 @@
     var m = MAPS[id];
     M.register({
       id: id, name: m.name, category: CAT, kind: 'action',
-      description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + m.cfg.steps + ' jumps. ' + m.desc,
+      description: m.diff + ' · ' + Math.round(-m.goal.y / 10) + 'm tall · ' + verify(m).jumps + ' jumps' + (m.cfg.movers ? ' · ' + m.cfg.movers + ' moving blocks' : '') + (m.cfg.boosts ? ' · ' + m.cfg.boosts + ' jump boosts' : '') + ' · coins. ' + m.desc,
       onRun: function () { play(m); }
     });
   });
