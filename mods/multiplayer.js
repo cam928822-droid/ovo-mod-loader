@@ -12,6 +12,7 @@
   var PREFIX = 'ovoclient-';
   var CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
   var HZ = 15, MAX_PLAYERS = 8, INTERP_MS = 100, VCAP = 2000;
+  var MAX_CODE = 200000; // biggest race map code; fits in one data-channel message
   var COLORS = ['#ff4d6d', '#22d3ee', '#3ee08f', '#ffd166', '#a78bfa', '#ff9f43', '#f472b6', '#60a5fa'];
 
   // ---------------------------------------------------------------------------
@@ -79,7 +80,12 @@
   function setStatus(s, text) { status = s; statusText = text || ''; refreshUi(); }
 
   // --- where am I (and how to turn local positions into shared ones) --------------
-  function mapKey(a) { return 'map:' + (a.id && M.maps.builtins[a.id] ? a.id : String(a.map.name || 'map')).slice(0, 70); }
+  /** A built-in map by id, or null. Own properties only: ids can come from other players ('__proto__'...). */
+  function builtin(id) {
+    var b = M.maps && M.maps.builtins;
+    return typeof id === 'string' && b && Object.prototype.hasOwnProperty.call(b, id) ? b[id] : null;
+  }
+  function mapKey(a) { return 'map:' + (builtin(a.id) ? a.id : String(a.map.name || 'map')).slice(0, 70); }
   /** { where, ox, oy, ok } - ok is false while a custom map is being rebuilt. */
   function place() {
     var o = O(), a = M.maps && M.maps.active();
@@ -92,8 +98,8 @@
   function whereLabel(w) {
     if (!w) return 'menu';
     if (w.indexOf('map:') === 0) {
-      var id = w.slice(4), b = M.maps.builtins[id];
-      return 'Map: ' + (b ? b.name.replace('Only Up: ', '') : id);
+      var id = w.slice(4), b = builtin(id);
+      return 'Map: ' + (b && typeof b.name === 'string' ? b.name.replace('Only Up: ', '') : id);
     }
     return w;
   }
@@ -215,7 +221,7 @@
         return;
       }
       case 'fin': {
-        if (!race || m.rid !== race.rid || !num(m.time, 1e5) || m.time <= 0 || race.done[id] !== undefined) return;
+        if (!race || race.phase !== 'go' || m.rid !== race.rid || !num(m.time, 1e5) || m.time < 1 || race.done[id] !== undefined) return;
         toAll({ t: 'fin', id: id, rid: race.rid, time: Math.round(m.time * 1000) / 1000 });
         return;
       }
@@ -243,9 +249,10 @@
         return;
       }
       case 'join': {
-        if (!int(m.id, 1, 1e6)) return;
+        if (!int(m.id, 1, 1e6) || m.id === S.myId || S.players[m.id]) return;
+        if (Object.keys(S.players).length >= MAX_PLAYERS) return;
         var jn = cleanName(m.name), jc = cleanColor(m.color); if (!jn || !jc) return;
-        if (m.id !== S.myId) { addPlayer(m.id, jn, jc); M.notify('Multiplayer', jn + ' joined', 'info'); }
+        addPlayer(m.id, jn, jc); M.notify('Multiplayer', jn + ' joined', 'info');
         refreshUi(); return;
       }
       case 'info': {
@@ -289,7 +296,7 @@
         renderHud(); return;
       }
       case 'fin': {
-        if (!race || m.rid !== race.rid || !int(m.id, 1, 1e6) || !num(m.time, 1e5) || race.done[m.id] !== undefined) return;
+        if (!race || m.rid !== race.rid || !int(m.id, 1, 1e6) || !S.players[m.id] || !num(m.time, 1e5) || race.done[m.id] !== undefined) return;
         race.done[m.id] = m.time;
         var who = S.players[m.id], rank = Object.keys(race.done).length;
         M.notify('Race', (who ? who.name : 'Someone') + ' finished ' + ordinal(rank) + ' · ' + m.time.toFixed(2) + 's', m.id === S.myId ? 'on' : 'info');
@@ -337,9 +344,12 @@
 
   function hostAccept(conn) {
     var id = null;
+    // Connections that don't say hello within 5 s are closed.
+    var helloTimer = setTimeout(function () { if (id === null) { try { conn.close(); } catch (e) { /* ignore */ } } }, 5000);
     conn.on('data', function (m) {
       if (!S) return;
       if (id === null) {
+        clearTimeout(helloTimer);
         // First message must be a valid hello.
         if (!isObj(m) || m.t !== 'hello') { conn.close(); return; }
         var n = cleanName(m.name), c = cleanColor(m.color);
@@ -389,7 +399,7 @@
         if (S !== mySession) return;
         var conn = S.conn = peer.connect(PREFIX + code, { serialization: 'json', reliable: true });
         conn.on('open', function () { var p = prof(); sendTo(conn, { t: 'hello', v: 1, name: cleanName(p.name), color: p.color }); });
-        conn.on('data', function (m) { if (S === mySession) onFromHost(m); });
+        conn.on('data', function (m) { if (S === mySession && bucket(S.limits, 'host', 200, 400)) onFromHost(m); });
         conn.on('close', function () { if (S === mySession) end(status === 'connected' ? 'Host left' : 'Could not join room ' + code, 'off'); });
         conn.on('error', function () { if (S === mySession) end(status === 'connected' ? 'Host left' : 'Could not join room ' + code, 'off'); });
       });
@@ -519,9 +529,10 @@
       var n = Number(target.level);
       if (!int(n, 1, 999) || O().levels().indexOf('Level ' + n) < 0) { M.notify('Race', 'There is no level ' + target.level, 'error'); return false; }
       msg.kind = 'level'; msg.level = n;
-    } else if (target.map && M.maps.builtins[target.map]) {
+    } else if (builtin(target.map)) {
       msg.kind = 'map'; msg.map = target.map;
-    } else if (target.code) {
+    } else if (typeof target.code === 'string' && target.code) {
+      if (target.code.length > MAX_CODE) { M.notify('Race', 'That map is too big to send (' + Math.round(target.code.length / 1000) + ' KB, the limit is ' + Math.round(MAX_CODE / 1000) + ' KB). Use a smaller map.', 'error'); return false; }
       msg.kind = 'map'; msg.code = target.code;
     } else return false;
     toAll(msg);
@@ -544,8 +555,8 @@
       O().goToLevel(m.level);
     } else if (m.kind === 'map') {
       var def = null;
-      if (str(m.map, 80) && M.maps.builtins[m.map]) def = M.maps.builtins[m.map];
-      else if (str(m.code, 400000)) {
+      if (str(m.map, 80) && builtin(m.map)) def = builtin(m.map);
+      else if (str(m.code, MAX_CODE)) {
         try { def = M.maps.fromCode(m.code); } catch (e) { M.notify('Race', 'Could not load the race map: ' + e.message, 'error'); return; }
         delete def.id; delete def.ghost;
       }
@@ -772,6 +783,14 @@
     }
   });
 
+  function copyText(text) {
+    var fallback = function () { window.prompt('Room code:', text); };
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return fallback();
+      navigator.clipboard.writeText(text).then(function () { M.notify('Multiplayer', 'Room code copied', 'info'); }, fallback);
+    } catch (e) { fallback(); }
+  }
+
   var chatDraft = '';
   function panel(box, ui) {
     var h = ui.h, p = prof();
@@ -804,7 +823,7 @@
       sects.push(h('div', { class: 'row' }, [
         h('div', { class: 'lb', text: 'Room' }),
         h('b', { text: S.code, style: 'font-family:ui-monospace,Consolas,monospace;font-size:18px;letter-spacing:.12em' }),
-        h('button', { class: 'btn', text: 'Copy', onclick: function () { try { navigator.clipboard.writeText(S.code); M.notify('Multiplayer', 'Room code copied', 'info'); } catch (e) { window.prompt('Room code:', S.code); } } }),
+        h('button', { class: 'btn', text: 'Copy', onclick: function () { copyText(S.code); } }),
         h('button', { class: 'btn bad', text: 'Leave', onclick: function () { leave(); } })
       ]));
       var rows = h('div', { class: 'col' });
