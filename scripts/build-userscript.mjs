@@ -56,3 +56,42 @@ fs.mkdirSync(path.join(root, 'userscript'), { recursive: true });
 const out = path.join(root, 'userscript', 'ovo-mod-loader.user.js');
 fs.writeFileSync(out, header + body + tail);
 console.log(`Built ${path.relative(root, out)} (${parts.length} files, ${matches.length} @match rules)`);
+
+// --- Custom mod version: paste into OvO Mod Hub's "Mods → + Add Mod" box ---
+const customHeader = [
+  '/*',
+  ' * OvO Client ' + pkg.version + ' - custom mod version',
+  ' * ' + pkg.homepage,
+  ' *',
+  ' * HOW TO USE (no extension needed):',
+  ' *   1. Open OvO on OvO Mod Hub and open its mod menu.',
+  ' *   2. Go to Mods and click "+ Add Mod".',
+  ' *   3. Paste ALL of this file into the code box, give it a name, save, and turn it on.',
+  ' *   4. Reload the game. Press ` (the key under Esc) to open OvO Client.',
+  ' *',
+  ' * GENERATED FILE: edit src/ and mods/ instead, then run `npm run build`.',
+  ' */',
+  ''
+].join('\n');
+const customBody = 'window.__OVO_CUSTOM_MOD__ = true;\ntry {\n' + body + tail + '\n} catch (e) { console.error("[OvO Client] failed to start:", e); }\n';
+fs.mkdirSync(path.join(root, 'custom-mod'), { recursive: true });
+const customOut = path.join(root, 'custom-mod', 'ovo-client.js');
+fs.writeFileSync(customOut, customHeader + customBody);
+
+// Tiny auto-updating loader (always pulls the newest version from GitHub).
+const raw = 'https://raw.githubusercontent.com/' + (pkg.homepage || '').replace('https://github.com/', '') + '/main/custom-mod/ovo-client.js';
+const loader = [
+  '/* OvO Client - auto-updating loader (custom mod version).',
+  ' * Paste this small file into OvO Mod Hub\'s "+ Add Mod" box instead of the big one',
+  ' * if you want the newest version every time. Needs internet. */',
+  '(function () {',
+  '  if (window.OvOMods) return;',
+  "  fetch('" + raw + "?t=' + Date.now())",
+  '    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })',
+  '    .then(function (code) { (0, eval)(code); })',
+  '    .catch(function (e) { console.error("[OvO Client] could not download:", e); });',
+  '})();',
+  ''
+].join('\n');
+fs.writeFileSync(path.join(root, 'custom-mod', 'ovo-client-loader.js'), loader);
+console.log('Built custom-mod/ovo-client.js and custom-mod/ovo-client-loader.js');

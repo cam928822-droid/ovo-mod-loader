@@ -2,20 +2,37 @@
 
 OvO Client is a mod menu for OvO with **172 modules** and **4 Only Up maps**. It runs on top of the OvO page you already play on.
 
-**The code:** everything is bundled into one file, [`userscript/ovo-mod-loader.user.js`](userscript/ovo-mod-loader.user.js). The separate source files are in [`src/`](src) (the menu and engine) and [`mods/`](mods) (all the modules).
+**The code:** everything is bundled into one file: [`custom-mod/ovo-client.js`](custom-mod/ovo-client.js) (for OvO Mod Hub's custom mods tab) or [`userscript/ovo-mod-loader.user.js`](userscript/ovo-mod-loader.user.js) (for Tampermonkey). The separate source files are in [`src/`](src) (the menu and engine) and [`mods/`](mods) (all the modules).
 
 ---
 
 ## 1. Install it (pick one)
 
-### Option A: Tampermonkey (recommended, updates automatically)
+### Option A: OvO Mod Hub custom mod (no extension needed, recommended)
+
+1. **Download the code:** open [`custom-mod/ovo-client.js`](custom-mod/ovo-client.js) and click the **Download raw file** button (⬇ at the top right of the code). Or open it, press **Ctrl+A** then **Ctrl+C** to copy it all.
+2. Open OvO on **arjun99ab.github.io/ovo** (any version) and click the site's **menu button** to open its mod menu.
+3. On the **Mods** tab, click **+ Add Mod**.
+4. Fill it in:
+   - **Mod Name:** `OvO Client`
+   - **Mod Code:** paste the **whole** file (open the downloaded file in Notepad, Ctrl+A, Ctrl+C, then paste)
+   - **Mod Description:** anything, like `172 modules + Only Up maps`
+5. Click **Save Mod**, then turn the new **OvO Client** card **on**.
+6. **Reload** the page. Press **`** (the key under Esc) to open OvO Client.
+
+It stays installed: every time you open the game it loads by itself. To remove it, turn it off (or delete it) in the site's mod menu.
+
+> **Want it to update by itself?** Paste [`custom-mod/ovo-client-loader.js`](custom-mod/ovo-client-loader.js) (a tiny file) as the Mod Code instead. It downloads the newest version from GitHub each time you play, so it needs internet.
+
+
+### Option B: Tampermonkey extension (updates automatically)
 
 1. Add the **Tampermonkey** extension to your browser from [tampermonkey.net](https://www.tampermonkey.net/).
 2. Open this link and click **Install**:
    **https://raw.githubusercontent.com/cam928822-droid/ovo-mod-loader/main/userscript/ovo-mod-loader.user.js**
 3. Open OvO. That's it.
 
-### Option B: Bookmark (no extension needed)
+### Option C: Bookmark (no extension needed)
 
 1. Make a new bookmark (right-click the bookmarks bar → **Add page…**).
 2. Name it `OvO Client`, and paste this as the URL:
@@ -91,5 +108,7 @@ Every map was tested with a bot using OvO's real jump physics, so every jump is 
 - **The menu shows but modules do nothing:** most modules need OvO version 1.4.x.
 - **Something feels broken:** press **End** (Panic) to turn everything off, or use **Client Settings → Reset everything**.
 - **Tampermonkey didn't update:** open the install link again and click **Update**.
+- **Custom mod version is old:** delete it in the site's mod menu and add the newest `custom-mod/ovo-client.js` again (or use the auto-updating loader).
+- **I can't find the site's menu after installing:** it's only hidden if you turned on *Hide the site's mod menu* in OvO Client → Client Settings. Turn it back off there.
 
 Fan-made. Not affiliated with Dedra Games.

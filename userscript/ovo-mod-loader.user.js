@@ -1516,7 +1516,9 @@
   var DEFAULTS = {
     accent: '#7c5cff', accent2: '#22d3ee', menuKey: 'Backquote', guiScale: 1, blur: true, dim: 0.5,
     animations: true, toasts: true, toastPos: 'bottom-right', hudScale: 1, hudOpacity: 0.62, hudRadius: 10,
-    hideSiteMenu: true, cardStyle: 'grid'
+    // Keep OvO Mod Hub's own menu visible when we were added as one of its custom mods,
+    // so you can still open its custom mods tab.
+    hideSiteMenu: !global.__OVO_CUSTOM_MOD__, cardStyle: 'grid'
   };
   function cfg(k) { return store.client.hasOwnProperty(k) ? store.client[k] : DEFAULTS[k]; }
   function setCfg(k, v) { store.client[k] = v; M._save(); applyTheme(); }
