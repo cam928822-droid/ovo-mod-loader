@@ -449,7 +449,7 @@
   function maker(box, ui) {
     var h = ui.h;
     var name = h('input', { class: 'inp', style: 'flex:1;width:auto', value: editing.name, oninput: function (e) { editing.name = e.target.value.slice(0, 40); } });
-    var tabs = ui.seg([{ value: 'paint', label: '🖌 Paint' }, { value: 'mix', label: '🧩 Mix parts' }, { value: 'extras', label: '🎩 Extras' }], ed.tab, function (v) { ed.tab = v; ui.render(); });
+    var tabs = ui.seg([{ value: 'paint', label: 'Paint' }, { value: 'mix', label: 'Mix parts' }, { value: 'extras', label: 'Extras' }], ed.tab, function (v) { ed.tab = v; ui.render(); });
     box.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'Skin maker' }),
       h('div', { class: 'row' }, [name]),
@@ -476,13 +476,13 @@
     var zoom = Math.max(4, Math.floor(Math.min(300 / r[0], 300 / r[1])));
     var view = document.createElement('canvas');
     view.width = r[0] * zoom; view.height = r[1] * zoom;
-    view.style.cssText = 'border-radius:10px;border:1px solid var(--line);cursor:crosshair;touch-action:none;image-rendering:pixelated;background:repeating-conic-gradient(#2a3140 0 25%,#1d2330 0 50%) 0 0/16px 16px';
+    view.style.cssText = 'border-radius:0;border:3px solid #000;cursor:crosshair;touch-action:none;image-rendering:pixelated;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/16px 16px';
     var vg = view.getContext('2d');
     function redraw() {
       vg.imageSmoothingEnabled = false;
       vg.clearRect(0, 0, view.width, view.height);
       vg.drawImage(cv, 0, 0, view.width, view.height);
-      vg.strokeStyle = 'rgba(255,255,255,.08)'; vg.lineWidth = 1;
+      vg.strokeStyle = 'rgba(0,0,0,.12)'; vg.lineWidth = 1;
       for (var x = 0; x <= r[0]; x++) { vg.beginPath(); vg.moveTo(x * zoom + 0.5, 0); vg.lineTo(x * zoom + 0.5, view.height); vg.stroke(); }
       for (var y = 0; y <= r[1]; y++) { vg.beginPath(); vg.moveTo(0, y * zoom + 0.5); vg.lineTo(view.width, y * zoom + 0.5); vg.stroke(); }
     }
@@ -550,9 +550,9 @@
     var sizes = ui.seg([{ value: 1, label: '1px' }, { value: 2, label: '2px' }, { value: 3, label: '3px' }], ed.size, function (v) { ed.size = Number(v); ui.render(); });
     var pal = h('div', { style: 'display:flex;flex-wrap:wrap;gap:4px' });
     PALETTE.forEach(function (c) {
-      pal.appendChild(h('button', { title: c, style: 'width:22px;height:22px;border-radius:6px;cursor:pointer;background:' + c + ';border:2px solid ' + (c === ed.color ? '#fff' : 'rgba(255,255,255,.15)'), onclick: function () { ed.color = c; if (ed.tool === 'eraser' || ed.tool === 'picker') ed.tool = 'brush'; ui.render(); } }));
+      pal.appendChild(h('button', { title: c, style: 'width:22px;height:22px;border-radius:0;cursor:pointer;background:' + c + ';border:' + (c === ed.color ? '4px' : '2px') + ' solid #000;outline:' + (c === ed.color ? '2px solid #fff;outline-offset:-6px' : 'none'), onclick: function () { ed.color = c; if (ed.tool === 'eraser' || ed.tool === 'picker') ed.tool = 'brush'; ui.render(); } }));
     });
-    pal.appendChild(h('input', { type: 'color', value: ed.color, style: 'width:34px;height:24px;border:1px solid var(--line);border-radius:6px;background:none;padding:1px', oninput: function (e) { ed.color = e.target.value; } }));
+    pal.appendChild(h('input', { type: 'color', value: ed.color, style: 'width:34px;height:24px;border:3px solid #000;border-radius:0;background:none;padding:1px', oninput: function (e) { ed.color = e.target.value; } }));
 
     var left = h('div', { style: 'display:grid;gap:8px;justify-items:start' }, [view]);
     var right = h('div', { style: 'display:grid;gap:10px;align-content:start;min-width:220px;flex:1' }, [
@@ -589,7 +589,7 @@
   function extrasTab(box, ui) {
     var h = ui.h;
     function pick(opts, value, onPick) { return h('select', { class: 'inp', onchange: function (e) { onPick(e.target.value); } }, opts.map(function (o) { return h('option', { value: o[0], selected: o[0] === value, text: o[1] }); })); }
-    function color(value, onPick) { return h('input', { type: 'color', value: value, style: 'width:40px;height:26px;border:1px solid var(--line);border-radius:6px;background:none;padding:1px', oninput: function (e) { onPick(e.target.value); } }); }
+    function color(value, onPick) { return h('input', { type: 'color', value: value, style: 'width:40px;height:26px;border:3px solid #000;border-radius:0;background:none;padding:1px', oninput: function (e) { onPick(e.target.value); } }); }
     function apply() { Object.keys(COSMETIC).forEach(function (k) { COSMETIC[k](editing[k] || null); }); }
     var hat = editing.hat || { type: '', color: '#ffd166' }, face = editing.face || { item: '', color: '#111111' };
     box.appendChild(h('div', { class: 'sect' }, [

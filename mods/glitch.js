@@ -331,7 +331,7 @@
       ctx.onCleanup(stopPlay);
       ctx.on('tick', function () {
         var has = !!data.runs[O().layoutName()];
-        hud.body.innerHTML = mode === 'rec' ? '<b style="color:#ff6b6b">● RECORDING</b> <span class="mono">' + rec.length + '</span>' :
+        hud.body.innerHTML = mode === 'rec' ? '<b>● RECORDING</b> <span class="mono">' + rec.length + '</span>' :
           mode === 'play' ? '<b class="acc">▶ REPLAYING</b> <span class="mono">' + idx + '/' + play.length + '</span>' :
           '<span class="dim">Recorder: ' + esc(ctx.get('recKey')) + ' rec · ' + esc(ctx.get('playKey')) + ' play' + (has ? ' · <span class="acc">saved run</span>' : '') + '</span>';
       });
@@ -520,7 +520,7 @@
       });
       draw(ctx, function (g, info) { if (inside && info.player) { var pts = O().outline(info.player); O().drawPoly(g, pts, '#ff3b3b', 'rgba(255,59,59,.3)', 3); } }, 12);
       ctx.on('tick', function () {
-        hud.body.innerHTML = '<span class="dim">Clips</span> <b class="acc mono">' + count + '</b>' + (inside ? ' <b style="color:#ff6b6b">INSIDE SOLID</b>' : '') +
+        hud.body.innerHTML = '<span class="dim">Clips</span> <b class="acc mono">' + count + '</b>' + (inside ? ' <b style="text-decoration:underline">INSIDE SOLID</b>' : '') +
           (log.length ? '<div class="dim mono" style="font-size:11px;margin-top:2px">' + log.map(esc).join('<br>') + '</div>' : '');
       });
     }

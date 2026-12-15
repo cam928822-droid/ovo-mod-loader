@@ -476,17 +476,17 @@
     var layer = M.hudLayer();
     barEl = el('div', 'position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;user-select:none');
     barEl.setAttribute('data-ovo-ui', '');
-    barName = el('div', 'font-size:12px;font-weight:700;color:#eef1ff;background:rgba(12,14,22,.62);padding:2px 10px;border-radius:99px;transition:opacity .6s;opacity:0');
+    barName = el('div', 'font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;color:#000;background:#fff;border:3px solid #000;padding:1px 10px;border-radius:3px;transition:opacity .6s;opacity:0');
     var row = el('div', 'display:flex;gap:6px;pointer-events:none');
     barSlots = [];
     for (var i = 0; i < SLOTS; i++) {
       (function (i) {
-        var s = el('div', 'position:relative;width:50px;height:50px;border-radius:10px;background:rgba(12,14,22,.62);border:2px solid rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;font-size:26px;pointer-events:auto;cursor:pointer;overflow:hidden;backdrop-filter:blur(8px)');
+        var s = el('div', 'position:relative;width:50px;height:50px;border-radius:3px;background:#fff;border:3px solid #000;display:flex;align-items:center;justify-content:center;font-size:26px;pointer-events:auto;cursor:pointer;overflow:hidden');
         s.setAttribute('data-ovo-ui', '');
         var icon = el('span', 'line-height:1;pointer-events:none');
-        var num = el('span', 'position:absolute;left:4px;top:1px;font-size:10px;font-weight:700;color:#eef1ff;opacity:.6;pointer-events:none', String(i + 1));
-        var cdv = el('div', 'position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.55);pointer-events:none');
-        var meter = el('div', 'position:absolute;left:4px;right:4px;bottom:3px;height:4px;border-radius:2px;background:#22d3ee;display:none;pointer-events:none');
+        var num = el('span', 'position:absolute;left:4px;top:1px;font-size:10px;font-weight:900;color:#000;pointer-events:none', String(i + 1));
+        var cdv = el('div', 'position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.35);pointer-events:none');
+        var meter = el('div', 'position:absolute;left:4px;right:4px;bottom:3px;height:5px;border-radius:0;border:1px solid #fff;background:#000;display:none;pointer-events:none');
         s.appendChild(icon); s.appendChild(num); s.appendChild(cdv); s.appendChild(meter);
         s.addEventListener('mousedown', function (e) { e.stopPropagation(); items.select(i); });
         row.appendChild(s);
@@ -509,8 +509,8 @@
         s.icon.textContent = def ? def.icon : '';
         s.root.title = def ? def.name + ' - ' + def.desc : 'Empty slot';
         var sel = i === d.sel;
-        s.root.style.borderColor = sel ? '#7c5cff' : 'rgba(255,255,255,.12)';
-        s.root.style.boxShadow = sel ? '0 0 14px rgba(124,92,255,.7)' : 'none';
+        s.root.style.borderWidth = sel ? '6px' : '3px';
+        s.root.style.boxShadow = 'none';
         s.root.style.transform = sel ? 'translateY(-4px)' : 'none';
       });
       var sd = items.defs[d.slots[d.sel]];
@@ -522,7 +522,7 @@
       var def = items.defs[d.slots[i]];
       var left = def ? Math.max(0, (cd[def.id] || 0) - time) : 0, len = def ? (cdLen[def.id] || 1) : 1;
       s.cd.style.height = (left > 0.05 && len > 0.25 ? Math.min(100, left / len * 100) : 0) + '%';
-      if (def && def.meter) { var m = Math.max(0, Math.min(1, def.meter(A))); s.meter.style.display = m < 0.999 ? 'block' : 'none'; s.meter.style.width = (m * 100 * 0.84) + '%'; s.meter.style.background = m < 0.25 ? '#ff5252' : '#22d3ee'; }
+      if (def && def.meter) { var m = Math.max(0, Math.min(1, def.meter(A))); s.meter.style.display = m < 0.999 ? 'block' : 'none'; s.meter.style.width = (m * 100 * 0.84) + '%'; s.meter.style.background = m < 0.25 ? '#666' : '#000'; }
       else s.meter.style.display = 'none';
     });
   }
@@ -597,7 +597,7 @@
       list.forEach(function (def) {
         var cur = d.slots.indexOf(def.id);
         grid.appendChild(h('div', {
-          class: 'listrow', style: 'cursor:pointer;align-items:center;gap:10px' + (cur >= 0 ? ';outline:1px solid #7c5cff' : ''), title: 'Put ' + def.name + ' in slot ' + (pageSlot + 1),
+          class: 'listrow', style: 'cursor:pointer;align-items:center;gap:10px' + (cur >= 0 ? ';outline:3px solid #000;outline-offset:1px' : ''), title: 'Put ' + def.name + ' in slot ' + (pageSlot + 1),
           onclick: function () {
             var dd = store(), at = dd.slots.indexOf(def.id);
             if (at >= 0 && at !== pageSlot) dd.slots[at] = dd.slots[pageSlot];

@@ -27,7 +27,7 @@
         lives--;
         if (lives <= 0) { lives = ctx.get('lives'); ctx.notify('GAME OVER', 'error'); F().sfx.death(); O().goToLevel(ctx.get('start')); }
       });
-      ctx.on('tick', function () { hud.body.innerHTML = '<span style="font-size:18px;letter-spacing:2px;color:#ff4d6d">' + new Array(Math.max(0, lives) + 1).join('❤') + '<span style="opacity:.25">' + new Array(Math.max(0, ctx.get('lives') - lives) + 1).join('❤') + '</span></span>'; });
+      ctx.on('tick', function () { hud.body.innerHTML = '<span style="font-size:18px;letter-spacing:2px;color:#000">' + new Array(Math.max(0, lives) + 1).join('❤') + '<span style="opacity:.25">' + new Array(Math.max(0, ctx.get('lives') - lives) + 1).join('❤') + '</span></span>'; });
     }
   });
 
@@ -57,7 +57,7 @@
         if (!O().inLevel()) { hud.body.innerHTML = '<span class="dim">Time Attack ready</span>'; return; }
         var left = ctx.get('seconds') - O().levelTime();
         if (left <= 0) { fail('TIME UP!'); return; }
-        hud.body.innerHTML = '<b class="mono" style="font-size:26px;color:' + (left < 5 ? '#ff4d6d' : 'inherit') + '">' + left.toFixed(1) + '</b>';
+        hud.body.innerHTML = '<b class="mono" style="font-size:26px;color:' + (left < 5 ? '#000;text-decoration:underline' : 'inherit') + '">' + left.toFixed(1) + '</b>';
       });
     }
   });
@@ -206,7 +206,7 @@
       }, 6);
       ctx.on('tick', function () {
         var best = (data.best || {})[O().layoutName()];
-        hud.body.innerHTML = title('ORBS') + (done !== null ? '<b style="color:#3ee08f">Done in ' + fmt(done) + 's</b>' : '<b class="mono">' + orbs.length + '</b> <span class="dim">left · ' + fmt((performance.now() - start) / 1000) + 's</span>') +
+        hud.body.innerHTML = title('ORBS') + (done !== null ? '<b>Done in ' + fmt(done) + 's</b>' : '<b class="mono">' + orbs.length + '</b> <span class="dim">left · ' + fmt((performance.now() - start) / 1000) + 's</span>') +
           '<br><span class="dim">Best here: ' + (best ? fmt(best) + 's' : '--') + '</span>';
       });
     }

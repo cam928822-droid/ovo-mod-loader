@@ -258,7 +258,88 @@
     '.listrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--line)}',
     '.listrow .grow{flex:1;min-width:0}',
     '.listrow b{display:block;font-size:13px}',
-    '.listrow small{color:var(--dim);font-size:11px}'
+    '.listrow small{color:var(--dim);font-size:11px}',
+    /* ---- OvO black & white theme (the only theme) ---- */
+    '.root.bw{--a:#000;--a2:#000;--bg:#fff;--panel:#fff;--panel2:#000;--line:#000;--text:#000;--muted:#333;--dim:#666;font-weight:700}',
+    '.root.bw *{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-shadow:none!important}',
+    '.root.bw .backdrop{background:rgba(255,255,255,var(--dimv,.5));backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+    '.root.bw .win{border:5px solid #000;border-radius:4px;background:#fff;box-shadow:6px 6px 0 #000;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+    '.root.bw .win:before{display:none}',
+    '.root.bw .side{background:#fff;border-right:4px solid #000}',
+    '.root.bw .logo{border-radius:3px;background:#000;color:#fff;box-shadow:none;border:0}',
+    '.root.bw .brand b{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:#000;text-transform:uppercase;letter-spacing:.08em}',
+    '.root.bw .brand small,.root.bw .navlbl,.root.bw .gsec,.root.bw .kbcat,.root.bw .sect h4{color:#000;font-weight:900}',
+    '.root.bw .nav{border-radius:3px;color:#000;font-weight:800;text-transform:uppercase;letter-spacing:.03em;font-size:12.5px;border:3px solid transparent}',
+    '.root.bw .nav:hover,.root.bw .nav.on{background:#000;color:#fff;border-color:#000}',
+    '.root.bw .nav.on:before{display:none}',
+    '.root.bw .nav .cnt{background:#fff;color:#000;border:2px solid #000;border-radius:2px}',
+    '.root.bw .nav:hover .cnt,.root.bw .nav.on .cnt{background:#fff;color:#000}',
+    '.root.bw .top{border-bottom:4px solid #000}',
+    '.root.bw .top h2{text-transform:uppercase;letter-spacing:.06em;font-weight:900}',
+    '.root.bw .search{background:#fff;border:3px solid #000;border-radius:3px;color:#000}',
+    '.root.bw .search:focus-within{border-color:#000;background:#fff;box-shadow:3px 3px 0 #000}',
+    '.root.bw .chip,.root.bw .iconbtn,.root.bw .btn,.root.bw .keybtn{background:#fff;color:#000;border:3px solid #000;border-radius:3px;font-weight:800;text-transform:uppercase;letter-spacing:.03em}',
+    '.root.bw .chip:hover,.root.bw .iconbtn:hover,.root.bw .btn:hover,.root.bw .keybtn:hover,.root.bw .chip.on,.root.bw .btn.pri,.root.bw .tile:hover{background:#000;color:#fff;border-color:#000}',
+    '.root.bw .btn.bad{color:#000}.root.bw .btn.bad:hover{color:#fff}',
+    '.root.bw .keybtn{font-family:ui-monospace,Consolas,monospace;text-transform:none}',
+    '.root.bw .keybtn.listen{background:#000;color:#fff;box-shadow:none}',
+    '.root.bw .grid::-webkit-scrollbar-thumb,.root.bw .detail-pane::-webkit-scrollbar-thumb,.root.bw .page::-webkit-scrollbar-thumb{background:#000;border-radius:0}',
+    '.root.bw .card,.root.bw .sect,.root.bw .listrow,.root.bw .kbrow,.root.bw .tile{background:#fff;border:3px solid #000;border-radius:3px}',
+    '.root.bw .card{transition:none}',
+    '.root.bw .card:hover,.root.bw .card:focus-visible{background:#fff;transform:none;border-color:#000;box-shadow:4px 4px 0 #000}',
+    '.root.bw .card.sel{border-width:5px;box-shadow:none}',
+    '.root.bw .card.en{background:#000;color:#fff;border-color:#000}',
+    '.root.bw .card.en .ds,.root.bw .card.en .match,.root.bw .card.en .tag,.root.bw .card.en .gear{color:#ddd}',
+    '.root.bw .card.en .gear:hover{background:#fff;color:#000}',
+    '.root.bw .card.en .kbd{background:#000;color:#fff;border-color:#fff}',
+    '.root.bw .card .match,.root.bw .tag.act{color:#000;text-decoration:underline}',
+    '.root.bw .card.en .match,.root.bw .card.en .tag.act{color:#fff}',
+    '.root.bw .card .nm{font-weight:900;text-transform:uppercase;letter-spacing:.02em;font-size:13px}',
+    '.root.bw .card .ds,.root.bw .hint,.root.bw .help,.root.bw .unit,.root.bw .foot,.root.bw .top .sub{color:#555;font-weight:600}',
+    '.root.bw .gear{color:#000;border-radius:3px}.root.bw .gear:hover{background:#000;color:#fff}',
+    '.root.bw .kbd{background:#fff;color:#000;border:2px solid #000;border-radius:2px}',
+    '.root.bw .err{color:#000;text-decoration:underline wavy}',
+    '.root.bw .sw{border-radius:0;background:#fff;border:3px solid #000;width:44px;height:24px}',
+    '.root.bw .sw:after{border-radius:0;background:#000;box-shadow:none;top:2px;left:2px;width:14px;height:14px}',
+    '.root.bw .sw.on{background:#000}',
+    '.root.bw .sw.on:after{background:#fff;transform:translateX(20px)}',
+    '.root.bw .sw:focus-visible{outline:3px solid #000;outline-offset:2px}',
+    '.root.bw .run{border:3px solid #000;border-radius:3px;background:#000;color:#fff;box-shadow:none;text-transform:uppercase;letter-spacing:.04em;font-weight:900}',
+    '.root.bw .run:hover{background:#fff;color:#000}',
+    '.root.bw .detail-pane{background:#fff;border-left:5px solid #000;box-shadow:none}',
+    '.root.bw .rst{color:#000;opacity:.35;border-radius:3px}',
+    '.root.bw .rst.dirty{opacity:1;color:#000}.root.bw .rst:hover{background:#000;color:#fff}',
+    '.root.bw .row .lb,.root.bw .col .top2{color:#000;font-weight:800}',
+    '.root.bw .row .lb small{color:#555}',
+    '.root.bw .val{background:#000;color:#fff;border-radius:2px}',
+    '.root.bw input[type=range]{height:10px;border-radius:0;border:3px solid #000;background:linear-gradient(90deg,#000 0,#000 var(--p,50%),#fff var(--p,50%))}',
+    '.root.bw input[type=range]::-webkit-slider-thumb{width:16px;height:22px;border-radius:0;background:#fff;border:3px solid #000;box-shadow:none}',
+    '.root.bw input[type=range]::-moz-range-thumb{width:12px;height:18px;border-radius:0;background:#fff;border:3px solid #000;box-shadow:none}',
+    '.root.bw .seg{background:#fff;border:3px solid #000;border-radius:3px;padding:0;gap:0}',
+    '.root.bw .seg button{color:#000;border-radius:0;font-weight:800;text-transform:uppercase;border-right:2px solid #000}',
+    '.root.bw .seg button:last-child{border-right:0}',
+    '.root.bw .seg button:hover,.root.bw .seg button.on{background:#000;color:#fff}',
+    '.root.bw .inp,.root.bw select.inp{background:#fff;color:#000;border:3px solid #000;border-radius:3px;font-weight:700}',
+    '.root.bw .inp:focus{border-color:#000;box-shadow:3px 3px 0 #000}',
+    '.root.bw .color input{border:3px solid #000;border-radius:3px}',
+    '.root.bw .color code{color:#000}',
+    '.root.bw .kbrow.conflict{border-color:#000;background:#fff;border-style:dashed}',
+    '.root.bw .kbrow.game{border-color:#000;border-style:dotted}',
+    '.root.bw .kbrow .nm2 small{color:#555}',
+    '.root.bw .tile.on{background:#000;color:#fff;box-shadow:none;border-color:#000}',
+    '.root.bw .star{color:#000}.root.bw .star:hover,.root.bw .star.on{color:#000;text-shadow:none}',
+    '.root.bw .editbar{border:4px solid #000;border-radius:3px;background:#fff;box-shadow:4px 4px 0 #000;color:#000;text-transform:uppercase}',
+    '.root.bw .toast{border:4px solid #000;border-radius:3px;background:#fff;box-shadow:4px 4px 0 #000;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}',
+    '.root.bw .toast .dot{border-radius:0;box-shadow:none;background:#fff;border:3px solid #000;width:12px;height:12px}',
+    '.root.bw .toast.on .dot,.root.bw .toast.error .dot{background:#000;box-shadow:none}',
+    '.root.bw .toast.off .dot{background:#fff;box-shadow:none}',
+    '.root.bw .toast.info .dot{background:#fff;box-shadow:none}',
+    '.root.bw .toast b{text-transform:uppercase;letter-spacing:.04em;font-weight:900}',
+    '.root.bw .toast span{color:#333;font-weight:600}',
+    '.root.bw .toast i{background:#000;height:4px}',
+    '.root.bw .fab{border:3px solid #000;border-radius:3px;background:#fff;color:#000;box-shadow:3px 3px 0 #000;opacity:.9;text-transform:uppercase;font-weight:900}',
+    '.root.bw .fab:hover{background:#000;color:#fff}.root.bw .fab .k{color:inherit;opacity:.7}',
+    '.root.bw .empty{color:#000}'
   ].join('\n');
 
   // ---------------------------------------------------------------------------
@@ -296,7 +377,7 @@
     host = h('div', { id: 'ovo-client-host', 'data-ovo-ui': '' });
     var shadow = host.attachShadow({ mode: 'open' });
     shadow.appendChild(h('style', { text: CSS }));
-    root = h('div', { class: 'root' });
+    root = h('div', { class: 'root bw' });
     shadow.appendChild(root);
 
     var backdrop = h('div', { class: 'backdrop', onclick: function () { setOpen(false); } });
@@ -428,18 +509,17 @@
 
   function applyTheme() {
     if (!root) return;
-    root.style.setProperty('--a', cfg('accent'));
-    root.style.setProperty('--a2', cfg('accent2'));
     root.style.setProperty('--scale', cfg('guiScale'));
     root.style.setProperty('--dimv', cfg('dim'));
     root.classList.toggle('blur', !!cfg('blur'));
     root.classList.toggle('noanim', !cfg('animations'));
     toastsEl.className = 'toasts ' + cfg('toastPos');
     var hud = M.hudLayer();
-    hud.style.setProperty('--ovo-accent', cfg('accent'));
-    hud.style.setProperty('--ovo-accent2', cfg('accent2'));
+    hud.style.setProperty('--ovo-accent', '#000');
+    hud.style.setProperty('--ovo-accent2', '#000');
+    hud.style.setProperty('--ovo-hud-text', '#000');
     hud.style.setProperty('--ovo-hud-scale', cfg('hudScale'));
-    hud.style.setProperty('--ovo-hud-bg', 'rgba(12,14,22,' + cfg('hudOpacity') + ')');
+    hud.style.setProperty('--ovo-hud-bg', 'rgba(255,255,255,' + Math.max(0.85, cfg('hudOpacity')) + ')');
     hud.style.setProperty('--ovo-hud-radius', cfg('hudRadius') + 'px');
     if (fab) fab.querySelector('.k').textContent = keyName(cfg('menuKey'));
     var foot = root.querySelector('.foot b');
@@ -867,7 +947,7 @@
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'Controls' }),
       h('div', { class: 'row' }, [h('div', { class: 'lb', html: 'Menu key<small>Opens and closes OvO Client</small>' }), keyButton(cfg('menuKey'), setMenuKey)]),
-      h('div', { class: 'hint', html: 'Red = two modules share a key. Yellow = the game also uses that key (moving or jumping). Backspace clears a key, Esc cancels.' }),
+      h('div', { class: 'hint', html: 'Dashed border = two modules share a key. Dotted border = the game also uses that key (moving or jumping). Backspace clears a key, Esc cancels.' }),
       h('div', { class: 'btns' }, [
         q,
         h('button', { class: 'chip' + (kbState.boundOnly ? ' on' : ''), text: 'Only bound keys', onclick: function () { kbState.boundOnly = !kbState.boundOnly; renderKeybinds(); } }),
@@ -888,7 +968,7 @@
           ? seg(['toggle', 'hold'], m.bindMode, function (v) { M.setBindMode(m.id, v); }, { toggle: 'Toggle', hold: 'Hold' })
           : h('span', { class: 'tag act', text: 'Action' });
         table.appendChild(h('div', { class: cls }, [
-          h('div', { class: 'nm2', html: escapeHtml(m.name) + (m.keybind && count[m.keybind] > 1 ? '<small style="color:#ff8f8f">Same key as another module</small>' : m.keybind && GAME_KEYS[m.keybind] ? '<small style="color:#ffd166">The game uses this key too</small>' : '') }),
+          h('div', { class: 'nm2', html: escapeHtml(m.name) + (m.keybind && count[m.keybind] > 1 ? '<small style="color:var(--text);text-decoration:underline">Same key as another module</small>' : m.keybind && GAME_KEYS[m.keybind] ? '<small style="color:var(--text);font-style:italic">The game uses this key too</small>' : '') }),
           keyButton(m.keybind, function (code) { M.setKeybind(m.id, code); }),
           mode,
           h('button', { class: 'iconbtn', style: 'width:26px;height:26px', title: 'Clear', html: icon('Close', 12), onclick: function () { M.setKeybind(m.id, ''); } })
@@ -935,17 +1015,10 @@
       return cRow(label, '', h('div', { class: 'color' }, [h('input', { type: 'color', value: cfg(k), oninput: function (e) { setCfg(k, e.target.value); } })]));
     }
 
-    var presets = [['Violet', '#7c5cff', '#22d3ee'], ['Crimson', '#ff3d6e', '#ff9f43'], ['Emerald', '#10b981', '#a3e635'], ['Ocean', '#3b82f6', '#06b6d4'], ['Gold', '#f59e0b', '#fde047'], ['Mono', '#e5e7eb', '#9ca3af']];
     page.appendChild(h('div', { class: 'sect' }, [
       h('h4', { text: 'Theme' }),
-      cColor('Accent color', 'accent'),
-      cColor('Second accent', 'accent2'),
-      h('div', { class: 'btns' }, presets.map(function (p) {
-        return h('button', { class: 'btn', style: 'background:linear-gradient(90deg,' + p[1] + ',' + p[2] + ');border:0;color:#fff', text: p[0], onclick: function () { store.client.accent = p[1]; store.client.accent2 = p[2]; M._save(); applyTheme(); render(); } });
-      })),
       cSlider('Menu size', 'guiScale', 0.75, 1.25, 0.05, '×'),
       cSlider('Background dim', 'dim', 0, 0.85, 0.05),
-      cRow('Glass blur', 'Frosted-glass background', cSw('blur')),
       cRow('Animations', '', cSw('animations'))
     ]));
 
