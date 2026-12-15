@@ -14,6 +14,8 @@ Press <kbd>`</kbd> in game to open the **OvO Client** menu.
 
 > **No game files are included.** OvO belongs to Dedra Games. This is a fan-made tool and isn't affiliated with them. The client runs on top of whatever page you already play OvO on.
 
+**New here? Read [HOW-TO-USE.md](HOW-TO-USE.md)** for install steps (with or without an extension), controls and tips.
+
 ## Install (userscript)
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/) in your browser.
