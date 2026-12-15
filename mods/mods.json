@@ -11,6 +11,7 @@
     "fun.js",
     "effects.js",
     "challenges.js",
+    "mapparts.js",
     "maps.js",
     "mapeditor.js",
     "misc.js"

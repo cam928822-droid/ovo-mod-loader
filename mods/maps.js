@@ -104,7 +104,12 @@
   function bounds(def) {
     var b = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
     function add(x, y) { b.minX = Math.min(b.minX, x); b.maxX = Math.max(b.maxX, x); b.minY = Math.min(b.minY, y); b.maxY = Math.max(b.maxY, y); }
-    (def.pieces || []).forEach(function (p) { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); });
+    var parts = M.mapParts;
+    (def.pieces || []).forEach(function (p) {
+      if (parts && parts.get(p.t)) { var bx = parts.box(p); add(bx.x1, bx.y1); add(bx.x2, bx.y2); }
+      else { add(p.x, p.y); add(p.x + (p.w || 32), p.y + (p.h || 32)); }
+    });
+    (def.coins || []).forEach(function (c) { add(c.x, c.y); });
     if (def.goal) add(def.goal.x, def.goal.y - 100);
     (def.gems || []).forEach(function (g) { add(g.x, g.y); });
     return b;
@@ -114,11 +119,27 @@
   /** Clean copy of a map for saving/sharing (only the fields a map needs). */
   function clean(def) {
     var r = function (n) { return Math.round(n); };
+    var n = function (v) { return typeof v === 'number' && isFinite(v); };
+    var DIRS = ['up', 'down', 'left', 'right'], MODES = ['loop', 'bounce'];
+    function piece(p) {
+      var d = M.mapParts && M.mapParts.get(p.t), dw = d && d.defaults.w || 32, dh = d && d.defaults.h || 32;
+      var o = { t: p.t, x: r(p.x), y: r(p.y), w: n(p.w) ? r(p.w) : dw, h: n(p.h) ? r(p.h) : dh };
+      if (n(p.a) && p.a) o.a = Math.round(p.a * 10000) / 10000;
+      ['id', 'link'].forEach(function (k) { if (n(p[k])) o[k] = r(p[k]); });
+      ['s', 'pause', 'size', 'rate', 'range'].forEach(function (k) { if (n(p[k])) o[k] = Math.round(p[k] * 1000) / 1000; });
+      if (MODES.indexOf(p.mode) !== -1) o.mode = p.mode;
+      if (DIRS.indexOf(p.dir) !== -1) o.dir = p.dir;
+      if (typeof p.once === 'boolean') o.once = p.once;
+      if (typeof p.text === 'string') o.text = p.text.slice(0, 200);
+      if (Array.isArray(p.path)) o.path = p.path.filter(function (q) { return q && n(q.x) && n(q.y); }).map(function (q) { return { x: r(q.x), y: r(q.y) }; });
+      return o;
+    }
     return {
-      v: 1, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
-      pieces: (def.pieces || []).map(function (p) { return { t: p.t, x: r(p.x), y: r(p.y), w: r(p.w), h: r(p.h) }; }),
+      v: 2, name: String(def.name || 'My map').slice(0, 40), diff: def.diff || 'Custom', color: def.color || '#22d3ee',
+      pieces: (def.pieces || []).map(piece),
       goal: def.goal ? { x: r(def.goal.x), y: r(def.goal.y) } : null,
       gems: (def.gems || []).map(function (g) { return { x: r(g.x), y: r(g.y) }; }),
+      coins: (def.coins || []).map(function (c) { return { x: r(c.x), y: r(c.y) }; }),
       checkpoints: (def.checkpoints || []).map(function (c) { return { x: r(c.x), y: r(c.y), w: r(c.w || 64) }; })
     };
   }
@@ -142,7 +163,7 @@
    * Clears the host level, enlarges it to fit `def`, spawns its pieces.
    * Returns the origin (where map coordinate 0,0 is in the level). Used by the player and the editor.
    */
-  function stage(def, fixed) {
+  function stage(def, fixed, opts) {
     var o = O(), p = o.player(), rt = o.rt();
     if (!p || !rt || o.layoutName() !== HOST) return null;
     var L = rt.running_layout;
@@ -158,7 +179,7 @@
     clearLevel(p);
     var made = [];
     (def.pieces || []).forEach(function (pc) {
-      var inst = o.spawn(pc.t, origin.x + pc.x, origin.y + pc.y, pc.t === 'spike' ? 32 : pc.w, pc.t === 'spike' ? 32 : pc.h, 0);
+      var inst = M.mapParts.spawn(pc, origin, opts);
       if (inst) made.push(inst);
     });
     return { origin: origin, made: made, bounds: b };
@@ -303,7 +324,7 @@
 
   // --- public API (used by the Maps page and the editor) ----------------------------
   M.maps = {
-    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds,
+    HOST: HOST, builtins: MAPS, play: play, stop: stop, stage: stage, restoreLayout: restoreLayout, drawMarkers: drawMarkers, clean: clean, bounds: bounds, parts: M.mapParts,
     active: function () { return active; },
     library: lib,
     save: function (def) { var c = clean(def); c.id = def.id && String(def.id).indexOf('u') === 0 ? def.id : ('u' + Date.now().toString(36)); lib()[c.id] = c; M._save(); return c; },
@@ -315,7 +336,7 @@
       if (r.kind !== 'map') throw new Error('That is a ' + r.kind + ' code, not a map code.');
       var d = clean(r.data || {});
       if (!d.pieces.length) throw new Error('That map is empty.');
-      d.pieces = d.pieces.filter(function (p) { return ['solid', 'jumpthrough', 'spike'].indexOf(p.t) !== -1; }).slice(0, 2000);
+      d.pieces = d.pieces.filter(function (p) { return M.mapParts.get(p.t); }).slice(0, 2000);
       return d;
     }
   };
