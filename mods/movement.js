@@ -125,7 +125,7 @@
   });
 
   // Dash: short burst in the direction you're moving.
-  var dashUntil = 0, dashDir = 1, dashHooked = false, dashPower = 1400;
+  var dashUntil = 0, dashDir = 1, dashHooked = false, dashPower = 1400, dashLift = true;
   M.register({
     id: 'dash', name: 'Dash', category: CAT, kind: 'action', keybind: 'KeyQ',
     description: 'Burst forward in the direction you are moving.',
@@ -140,7 +140,7 @@
       dashDir = o.inputX() || (b.dx < 0 ? -1 : 1);
       dashPower = ctx.get('power');
       dashUntil = performance.now() + ctx.get('time') * 1000;
-      var lift = ctx.get('lift');
+      dashLift = !!ctx.get('lift');
       if (!dashHooked) {
         dashHooked = true;
         o.onBeforeTick(function () {
@@ -148,7 +148,7 @@
           if (performance.now() < dashUntil) {
             O().override(bb, 'maxspeed', dashPower);
             bb.dx = dashDir * dashPower;
-            if (lift && bb.dy > 0) bb.dy = 0;
+            if (dashLift && bb.dy > 0) bb.dy = 0;
           } else {
             O().unset(bb, 'maxspeed');
           }

@@ -289,6 +289,13 @@
     root.appendChild(editbar);
     root.appendChild(fab);
 
+    // The game (and OvO Mod Hub) cancel mouse-down and wheel events on the whole page,
+    // which stops sliders, text boxes and scrolling from working. Keep those events
+    // inside the menu so the page never sees them.
+    ['wheel', 'mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'contextmenu'].forEach(function (t) {
+      root.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+    });
+
     // Keep keys typed in the GUI away from the game.
     ['keydown', 'keyup', 'keypress'].forEach(function (t) {
       win.addEventListener(t, function (e) { e.stopPropagation(); });

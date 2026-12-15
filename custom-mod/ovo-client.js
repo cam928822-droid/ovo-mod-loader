@@ -1759,6 +1759,13 @@ try {
     root.appendChild(editbar);
     root.appendChild(fab);
 
+    // The game (and OvO Mod Hub) cancel mouse-down and wheel events on the whole page,
+    // which stops sliders, text boxes and scrolling from working. Keep those events
+    // inside the menu so the page never sees them.
+    ['wheel', 'mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'contextmenu'].forEach(function (t) {
+      root.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+    });
+
     // Keep keys typed in the GUI away from the game.
     ['keydown', 'keyup', 'keypress'].forEach(function (t) {
       win.addEventListener(t, function (e) { e.stopPropagation(); });
@@ -2358,7 +2365,7 @@ try {
   });
 
   // Dash: short burst in the direction you're moving.
-  var dashUntil = 0, dashDir = 1, dashHooked = false, dashPower = 1400;
+  var dashUntil = 0, dashDir = 1, dashHooked = false, dashPower = 1400, dashLift = true;
   M.register({
     id: 'dash', name: 'Dash', category: CAT, kind: 'action', keybind: 'KeyQ',
     description: 'Burst forward in the direction you are moving.',
@@ -2373,7 +2380,7 @@ try {
       dashDir = o.inputX() || (b.dx < 0 ? -1 : 1);
       dashPower = ctx.get('power');
       dashUntil = performance.now() + ctx.get('time') * 1000;
-      var lift = ctx.get('lift');
+      dashLift = !!ctx.get('lift');
       if (!dashHooked) {
         dashHooked = true;
         o.onBeforeTick(function () {
@@ -2381,7 +2388,7 @@ try {
           if (performance.now() < dashUntil) {
             O().override(bb, 'maxspeed', dashPower);
             bb.dx = dashDir * dashPower;
-            if (lift && bb.dy > 0) bb.dy = 0;
+            if (dashLift && bb.dy > 0) bb.dy = 0;
           } else {
             O().unset(bb, 'maxspeed');
           }
